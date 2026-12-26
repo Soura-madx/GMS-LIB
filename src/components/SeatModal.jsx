@@ -1,0 +1,697 @@
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  X,
+  Loader2,
+  UserPlus,
+  Sparkles,
+  ChevronRight,
+  ArrowLeft,
+  Tag,
+} from 'lucide-react';
+import { api } from '../api.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import { useToast } from './Toast.jsx';
+import StudentDetailModal from './StudentDetailModal.jsx';
+import {
+  addDaysInput,
+  addMonthsInput,
+  applyOffer,
+  fmtHour,
+  fmtINR,
+  freeStarts,
+  spaceLabels,
+  todayInput,
+} from '../utils.js';
+
+const MONTH_PRESETS = [1, 2, 3, 6, 12];
+
+const DOT_COLOR = {
+  active: 'bg-emerald-500',
+  expiring: 'bg-amber-400',
+  expired: 'bg-rose-500',
+  demo: 'bg-sky-500',
+};
+
+function getInitials(name) {
+  return String(name || 'S')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
+}
+
+export default function SeatModal({ seat: initialSeat, nonReservedMode = false, onClose, onChanged }) {
+  const { library, activeBranchId, can } = useAuth();
+  const toast = useToast();
+  const labels = spaceLabels(library?.business_type);
+
+  const [seat, setSeat] = useState(initialSeat);
+  // Keep local seat synced when parent Dashboard refreshes (e.g. after edit/shift/vacate)
+  useEffect(() => {
+    if (initialSeat) setSeat(initialSeat);
+  }, [initialSeat]);
+
+  const isEmptySeat = !nonReservedMode && (!seat?.students || seat.students.length === 0);
+  const [showAddForm, setShowAddForm] = useState(nonReservedMode || isEmptySeat);
+  const [detailStudentId, setDetailStudentId] = useState(null);
+
+  const plans = useMemo(
+    () =>
+      library?.slot_plans?.length
+        ? library.slot_plans
+        : [
+            { hours: 6, monthly_fee: 600, non_reserved_fee: 450 },
+            { hours: 12, monthly_fee: 900, non_reserved_fee: 700 },
+            { hours: 24, monthly_fee: 1400, non_reserved_fee: 1000 },
+          ],
+    [library?.slot_plans]
+  );
+
+  const offers = library?.offers || [];
+  const demoDays = Number(library?.demo_days || 2);
+  const configuredRegFee = Number(library?.registration_fee || 0);
+
+  const getPlanFee = (hrs, isNonRes) => {
+    const p = plans.find((x) => Number(x.hours) === Number(hrs));
+    if (!p) return 0;
+    return isNonRes && Number(p.non_reserved_fee) > 0
+      ? Number(p.non_reserved_fee)
+      : Number(p.monthly_fee);
+  };
+
+  const defaultDur = Number(plans[0]?.hours || 12);
+  const defaultStarts = nonReservedMode
+    ? [0]
+    : freeStarts(seat?.hours || Array(24).fill(null), defaultDur);
+
+  const [form, setForm] = useState(() => {
+    const join = todayInput();
+    return {
+      name: '',
+      phone: '',
+      is_demo: false,
+      duration_hours: defaultDur,
+      start_hour: defaultStarts[0] ?? 0,
+      plan_months: 1,
+      offerIdx: '',
+      include_reg_fee: configuredRegFee > 0,
+      fee_amount: String(getPlanFee(defaultDur, nonReservedMode)),
+      payment_mode: 'Cash',
+      join_date: join,
+      expiry_date: addMonthsInput(join, 1),
+    };
+  });
+  const [busy, setBusy] = useState(false);
+
+  const starts = useMemo(
+    () =>
+      nonReservedMode
+        ? [0]
+        : freeStarts(seat?.hours || Array(24).fill(null), Number(form.duration_hours)),
+    [nonReservedMode, seat?.hours, form.duration_hours]
+  );
+
+  useEffect(() => {
+    if (!nonReservedMode && starts.length > 0 && !starts.includes(Number(form.start_hour))) {
+      setForm((p) => ({ ...p, start_hour: starts[0] }));
+    }
+  }, [starts, nonReservedMode, form.start_hour]);
+
+  const safeMonths = Math.max(1, Number(form.plan_months) || 1);
+  const monthlyRate = getPlanFee(form.duration_hours, nonReservedMode);
+  const baseTotal = form.is_demo ? 0 : monthlyRate * safeMonths;
+
+  const evaluatedOffers = useMemo(
+    () =>
+      offers.map((o, idx) => {
+        const minM = Number(o.min_months || 1);
+        const slotHrs = Number(o.hours || 0);
+        let reason = '';
+        if (form.is_demo) reason = 'Disabled for demo';
+        else if (slotHrs > 0 && slotHrs !== Number(form.duration_hours)) {
+          reason = `Only for ${slotHrs}h plan`;
+        } else if (safeMonths < minM) {
+          reason = `Min ${minM} month${minM > 1 ? 's' : ''}`;
+        }
+        const calc = applyOffer(baseTotal, o);
+        return {
+          idx,
+          offer: o,
+          eligible: !reason,
+          reason,
+          finalPrice: calc.total,
+          discount: calc.discount,
+        };
+      }),
+    [offers, form.is_demo, form.duration_hours, safeMonths, baseTotal]
+  );
+
+  const selectedOffer =
+    form.offerIdx !== ''
+      ? evaluatedOffers.find((e) => String(e.idx) === String(form.offerIdx) && e.eligible) || null
+      : null;
+
+  // Auto-sync editable fee when demo / duration / months / offer changes
+  useEffect(() => {
+    if (form.is_demo) {
+      setForm((p) => ({ ...p, offerIdx: '', fee_amount: '0' }));
+      return;
+    }
+    if (form.offerIdx !== '' && !selectedOffer) {
+      setForm((p) => ({ ...p, offerIdx: '', fee_amount: String(baseTotal) }));
+      return;
+    }
+    const nextFee = selectedOffer ? selectedOffer.finalPrice : baseTotal;
+    setForm((p) => ({ ...p, fee_amount: String(nextFee) }));
+  }, [baseTotal, form.is_demo, selectedOffer?.idx, selectedOffer?.finalPrice]);
+
+  const regFeeApplied =
+    !form.is_demo && configuredRegFee > 0 && form.include_reg_fee ? configuredRegFee : 0;
+  const feeNum = Math.max(0, Number(form.fee_amount) || 0);
+  const discountAmount = form.is_demo ? 0 : Math.max(0, baseTotal - feeNum);
+  const totalPayable = feeNum + regFeeApplied;
+
+  const toggleDemo = (checked) => {
+    if (checked) {
+      setForm((p) => ({
+        ...p,
+        is_demo: true,
+        offerIdx: '',
+        include_reg_fee: false,
+        fee_amount: '0',
+        expiry_date: addDaysInput(p.join_date, demoDays),
+      }));
+    } else {
+      setForm((p) => ({
+        ...p,
+        is_demo: false,
+        include_reg_fee: configuredRegFee > 0,
+        expiry_date: addMonthsInput(p.join_date, safeMonths),
+      }));
+    }
+  };
+
+  const selectMonths = (m) => {
+    const val = m === '' ? '' : Math.max(1, Math.min(24, Number(m)));
+    setForm((p) => ({
+      ...p,
+      plan_months: val,
+      expiry_date: p.is_demo || !val ? p.expiry_date : addMonthsInput(p.join_date, val),
+    }));
+  };
+
+  const resetForm = () => {
+    const join = todayInput();
+    const freshStarts = nonReservedMode
+      ? [0]
+      : freeStarts(seat?.hours || Array(24).fill(null), defaultDur);
+    setForm({
+      name: '',
+      phone: '',
+      is_demo: false,
+      duration_hours: defaultDur,
+      start_hour: freshStarts[0] ?? 0,
+      plan_months: 1,
+      offerIdx: '',
+      include_reg_fee: configuredRegFee > 0,
+      fee_amount: String(getPlanFee(defaultDur, nonReservedMode)),
+      payment_mode: 'Cash',
+      join_date: join,
+      expiry_date: addMonthsInput(join, 1),
+    });
+  };
+
+  const assign = async (e) => {
+    e.preventDefault();
+    if (!nonReservedMode && starts.length === 0) {
+      toast.err(`No free ${form.duration_hours}h window on this ${labels.unit.toLowerCase()}.`);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await api('/students', {
+        method: 'POST',
+        body: {
+          branch_id: activeBranchId,
+          seat_type: nonReservedMode ? 'non_reserved' : 'reserved',
+          seat_id: nonReservedMode ? null : seat._id,
+          name: form.name.trim(),
+          phone: form.phone,
+          is_demo: form.is_demo,
+          duration_hours: Number(form.duration_hours),
+          start_hour: nonReservedMode ? 0 : Number(form.start_hour),
+          plan_months: form.is_demo ? 1 : safeMonths,
+          fee_amount: feeNum,
+          registration_fee: regFeeApplied,
+          offer_label: selectedOffer?.offer?.label || '',
+          discount_amount: discountAmount,
+          payment_mode: form.payment_mode,
+          join_date: form.join_date,
+          expiry_date: form.expiry_date,
+        },
+      });
+      if (res.seat) setSeat(res.seat);
+      if (onChanged) onChanged();
+      toast.ok(
+        res.receipt_sent
+          ? `${form.name} assigned & WhatsApp receipt sent.`
+          : `${form.name} assigned successfully.`
+      );
+      if (nonReservedMode) {
+        onClose();
+      } else {
+        resetForm();
+        setShowAddForm(false);
+      }
+    } catch (err) {
+      toast.err(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const inputCls =
+    'h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-slate-900 focus:ring-2 focus:ring-slate-900/10';
+  const labelCls = 'mb-1 block text-[11px] font-medium text-slate-500';
+  const hasOccupants = !nonReservedMode && (seat?.students?.length || 0) > 0;
+
+  return createPortal(
+    <>
+      <div
+        data-modal-open="true"
+        className="fixed inset-0 z-[9999] flex items-end justify-center bg-slate-950/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+        onClick={onClose}
+      >
+        <div
+          className="flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-slate-200 bg-white shadow-2xl sm:max-w-md sm:rounded-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {/* Header */}
+          <div className="flex items-start justify-between border-b border-slate-100 px-5 py-4">
+            <div className="flex items-start gap-2.5">
+              {showAddForm && hasOccupants && (
+                <button
+                  type="button"
+                  onClick={() => setShowAddForm(false)}
+                  aria-label="Back to student list"
+                  className="mt-0.5 rounded-lg p-1 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900"
+                >
+                  <ArrowLeft size={16} />
+                </button>
+              )}
+              <div>
+                <h2 className="text-base font-semibold tracking-tight text-slate-900">
+                  {nonReservedMode
+                    ? `Add Non-Reserved ${labels.member}`
+                    : showAddForm && hasOccupants
+                    ? `Add ${labels.member} · ${labels.unit} #${seat.seat_number}`
+                    : `${labels.unit} #${seat.seat_number}`}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {nonReservedMode
+                    ? 'Flexible seating — sits on any available seat'
+                    : seat.is_empty
+                    ? 'Completely free (24 hours available)'
+                    : seat.is_fully_occupied
+                    ? 'Fully occupied (24/24 hours booked)'
+                    : `${seat.occupied_hours}h booked · ${seat.free_hours}h available`}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close modal"
+              className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          {/* Body */}
+          <div className="flex-1 overflow-y-auto p-5 pb-8">
+            {/* View 1: Clean Clickable Names List + Add Student Button */}
+            {!showAddForm && !nonReservedMode && (
+              <div className="space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  {labels.members} ({seat?.students?.length || 0})
+                </p>
+
+                {(seat?.students?.length || 0) === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-200 py-6 text-center text-xs text-slate-400">
+                    No {labels.members.toLowerCase()} currently on this {labels.unit.toLowerCase()}.
+                  </div>
+                ) : (
+                <div className="space-y-2">
+                  {(seat?.students || []).map((st) => {
+                    const statusKey =
+                      st.is_demo && st.color_status !== 'expired'
+                        ? 'demo'
+                        : st.color_status || 'active';
+                    return (
+                      <button
+                        key={st._id}
+                        type="button"
+                        onClick={() => setDetailStudentId(st._id)}
+                        className="group flex w-full items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white px-3.5 py-3 text-left transition hover:border-slate-400 hover:bg-slate-50/70 active:scale-[0.99]"
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-[11px] font-semibold text-slate-700 transition group-hover:bg-slate-900 group-hover:text-white">
+                            {getInitials(st.name)}
+                          </span>
+                          <span className="truncate text-sm font-semibold text-slate-900">
+                            {st.name}
+                          </span>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className={`h-2 w-2 rounded-full ${DOT_COLOR[statusKey]}`} />
+                          <ChevronRight
+                            size={16}
+                            className="text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-700"
+                          />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+                )}
+
+                {can('can_assign_student') && !seat?.is_fully_occupied && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetForm();
+                      setShowAddForm(true);
+                    }}
+                    className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-slate-900 text-sm font-medium text-white shadow-xs transition hover:bg-slate-800"
+                  >
+                    <UserPlus size={15} />
+                    Add a {labels.member}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* View 2: Full New Admission Form (Months, Offers, Reg Fee, Mode, Demo) */}
+            {(showAddForm || nonReservedMode) &&
+              can('can_assign_student') &&
+              (nonReservedMode || !seat?.is_fully_occupied) && (
+                <form onSubmit={assign} className="space-y-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      <UserPlus size={14} className="text-slate-700" /> New {labels.member} Admission
+                    </p>
+                    {library?.demo_enabled !== false && (
+                      <label className="flex cursor-pointer items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-700 transition hover:bg-sky-100/70">
+                        <input
+                          type="checkbox"
+                          className="accent-sky-600"
+                          checked={form.is_demo}
+                          onChange={(e) => toggleDemo(e.target.checked)}
+                        />
+                        <Sparkles size={11} /> {demoDays}-Day Demo
+                      </label>
+                    )}
+                  </div>
+
+                  {/* Name & Phone */}
+                  <div className="space-y-2.5">
+                    <input
+                      className={inputCls}
+                      placeholder={`${labels.member} full name`}
+                      value={form.name}
+                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      required
+                    />
+                    <input
+                      className={`${inputCls} tabular-nums`}
+                      placeholder="10-digit WhatsApp number"
+                      maxLength={10}
+                      inputMode="numeric"
+                      value={form.phone}
+                      onChange={(e) =>
+                        setForm({ ...form, phone: e.target.value.replace(/\D/g, '') })
+                      }
+                      required
+                    />
+                  </div>
+
+                  {/* Shift Duration + Start Slot */}
+                  <div className={`grid gap-2.5 ${!nonReservedMode && Number(form.duration_hours) < 24 ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                    <div>
+                      <label className={labelCls}>Shift Duration</label>
+                      <select
+                        className={inputCls}
+                        value={form.duration_hours}
+                        onChange={(e) => {
+                          const d = Number(e.target.value);
+                          const nextStarts = nonReservedMode ? [0] : freeStarts(seat.hours, d);
+                          setForm((p) => ({
+                            ...p,
+                            duration_hours: d,
+                            start_hour: nextStarts[0] ?? 0,
+                          }));
+                        }}
+                      >
+                        {plans.map((p) => (
+                          <option key={p.hours} value={p.hours}>
+                            {p.hours} hrs — {fmtINR(getPlanFee(p.hours, nonReservedMode))}/mo
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {!nonReservedMode && Number(form.duration_hours) < 24 && (
+                      <div>
+                        <label className={labelCls}>Time Slot</label>
+                        {starts.length === 0 ? (
+                          <div className="flex h-10 items-center rounded-lg border border-amber-200 bg-amber-50 px-2.5 text-[11px] font-medium text-amber-800">
+                            No free slot
+                          </div>
+                        ) : (
+                          <select
+                            className={inputCls}
+                            value={form.start_hour}
+                            onChange={(e) =>
+                              setForm({ ...form, start_hour: Number(e.target.value) })
+                            }
+                          >
+                            {starts.map((s) => (
+                              <option key={s} value={s}>
+                                {fmtHour(s)} – {fmtHour(s + Number(form.duration_hours))}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Months Selector (matches Renew Plan!) */}
+                  {!form.is_demo && (
+                    <div>
+                      <label className={labelCls}>Plan Duration (Months)</label>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {MONTH_PRESETS.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => selectMonths(m)}
+                            className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition tabular-nums ${
+                              safeMonths === m
+                                ? 'border-slate-900 bg-slate-900 text-white'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                            }`}
+                          >
+                            {m} mo
+                          </button>
+                        ))}
+                        <input
+                          type="number"
+                          min={1}
+                          max={24}
+                          aria-label="Custom months"
+                          className="h-8 w-16 rounded-lg border border-slate-200 bg-white px-2 text-center text-xs font-medium text-slate-900 outline-none focus:border-slate-900 tabular-nums"
+                          value={form.plan_months}
+                          onChange={(e) => selectMonths(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Apply Offer Dropdown (both new_only & general offers allowed for admission) */}
+                  {!form.is_demo && evaluatedOffers.length > 0 && (
+                    <div>
+                      <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-slate-500">
+                        <Tag size={11} /> Apply Offer (Optional)
+                      </label>
+                      <select
+                        className={inputCls}
+                        value={form.offerIdx}
+                        onChange={(e) => setForm({ ...form, offerIdx: e.target.value })}
+                      >
+                        <option value="">No offer — Standard ({fmtINR(baseTotal)})</option>
+                        {evaluatedOffers.map(({ idx, offer, eligible, reason, finalPrice }) => (
+                          <option key={idx} value={String(idx)} disabled={!eligible}>
+                            {offer.label}
+                            {offer.new_only ? ' (New)' : ''} —{' '}
+                            {eligible ? `${fmtINR(finalPrice)} total` : `Unavailable (${reason})`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* Optional Registration Fee Toggle */}
+                  {!form.is_demo && configuredRegFee > 0 && (
+                    <label className="flex cursor-pointer items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                      <span className="font-medium">
+                        Include registration fee ({fmtINR(configuredRegFee)})
+                      </span>
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 rounded accent-slate-900"
+                        checked={form.include_reg_fee}
+                        onChange={(e) =>
+                          setForm({ ...form, include_reg_fee: e.target.checked })
+                        }
+                      />
+                    </label>
+                  )}
+
+                  {/* Editable Fee + Payment Mode */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className={labelCls}>
+                        Plan Fee (₹)
+                        {discountAmount > 0 && (
+                          <span className="ml-1 text-emerald-700">
+                            (-{fmtINR(discountAmount)})
+                          </span>
+                        )}
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        className={`${inputCls} font-semibold tabular-nums`}
+                        value={form.fee_amount}
+                        onChange={(e) => setForm({ ...form, fee_amount: e.target.value })}
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Payment Mode</label>
+                      <div className="grid h-10 grid-cols-3 gap-0.5 rounded-lg border border-slate-200/80 bg-slate-100/80 p-0.5">
+                        {['Cash', 'UPI', 'Bank'].map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setForm({ ...form, payment_mode: m })}
+                            className={`rounded-md text-[11px] font-medium transition ${
+                              form.payment_mode === m
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Join & Expiry Dates */}
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label className={labelCls}>Join Date</label>
+                      <input
+                        type="date"
+                        className={`${inputCls} text-xs`}
+                        value={form.join_date}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setForm((p) => ({
+                            ...p,
+                            join_date: val,
+                            expiry_date: !val
+                              ? p.expiry_date
+                              : p.is_demo
+                              ? addDaysInput(val, demoDays)
+                              : addMonthsInput(val, safeMonths),
+                          }));
+                        }}
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Expiry Date</label>
+                      <input
+                        type="date"
+                        className={`${inputCls} text-xs`}
+                        value={form.expiry_date}
+                        onChange={(e) => setForm({ ...form, expiry_date: e.target.value })}
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  {/* Total Summary */}
+                  {!form.is_demo && (
+                    <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+                      <span className="text-slate-500">
+                        {safeMonths} mo · {fmtINR(feeNum)}
+                        {regFeeApplied > 0 ? ` + ${fmtINR(regFeeApplied)} reg` : ''} ·{' '}
+                        {form.payment_mode}
+                      </span>
+                      <span className="text-sm font-semibold text-slate-900 tabular-nums">
+                        {fmtINR(totalPayable)}
+                      </span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={busy || (!nonReservedMode && starts.length === 0)}
+                    className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-slate-900 text-sm font-medium text-white shadow-xs transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {busy && <Loader2 size={15} className="animate-spin" />}
+                    {form.is_demo
+                      ? `Start ${demoDays}-Day Demo`
+                      : `Confirm Admission · ${fmtINR(totalPayable)}`}
+                  </button>
+                </form>
+              )}
+          </div>
+        </div>
+      </div>
+
+      {/* Clicking any student name opens StudentDetailModal cleanly above SeatModal */}
+      {detailStudentId && (
+        <StudentDetailModal
+          studentId={detailStudentId}
+          onClose={() => setDetailStudentId(null)}
+          onChanged={(res) => {
+            if (res?.seat && String(res.seat._id) === String(seat?._id)) {
+              setSeat(res.seat);
+            } else if (res?.old_seat && String(res.old_seat._id) === String(seat?._id)) {
+              setSeat(res.old_seat);
+            }
+            if (onChanged) onChanged();
+          }}
+          onVacated={(res) => {
+            setDetailStudentId(null);
+            if (res?.seat && String(res.seat._id) === String(seat?._id)) {
+              setSeat(res.seat);
+            }
+            if (onChanged) onChanged();
+          }}
+        />
+      )}
+    </>,
+    document.body
+  );
+}

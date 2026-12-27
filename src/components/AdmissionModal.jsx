@@ -18,6 +18,8 @@ import {
 import { buildNotesWithMeta } from '../utils/studentFormat.js';
 
 const MONTH_PRESETS = [1, 2, 3, 6, 12];
+const SPLIT_SHIFT_MIN_SEAT = 5;
+const SPLIT_SHIFT_MAX_SEAT = 10;
 
 export default function AdmissionModal({
   seats = [],
@@ -66,7 +68,6 @@ export default function AdmissionModal({
   const [seatType, setSeatType] = useState('reserved');
   const [admissionMode, setAdmissionMode] = useState('paid'); // 'paid' | 'pending'
   const [pendingDays, setPendingDays] = useState('3');
-  const [seatId, setSeatId] = useState(firstSeat ? String(firstSeat._id) : '');
   const [physicalSeatNumber, setPhysicalSeatNumber] = useState(
     firstSeat ? String(firstSeat.seat_number) : ''
   );
@@ -92,25 +93,58 @@ export default function AdmissionModal({
   const [expiryDate, setExpiryDate] = useState(addMonthsInput(todayInput(), 1));
   const [busy, setBusy] = useState(false);
 
-  const selectedSeatObj = useMemo(
-    () => seats.find((s) => String(s._id) === String(seatId)) || null,
-    [seats, seatId]
-  );
+  // Split Shift allowed ONLY for Physical Seat 5 to 10 (6 seats)
+  const physicalSeatNum = Number(physicalSeatNumber) || 0;
+  const canSplitShift =
+    seatType === 'reserved' &&
+    physicalSeatNum >= SPLIT_SHIFT_MIN_SEAT &&
+    physicalSeatNum <= SPLIT_SHIFT_MAX_SEAT;
+
+  useEffect(() => {
+    if (!canSplitShift && useSplitShift) {
+      setUseSplitShift(false);
+    }
+  }, [canSplitShift, useSplitShift]);
+
+  const effectiveDuration = useSplitShift
+    ? shiftBlocks.reduce((s, b) => s + (Number(b.duration_hours) || 0), 0)
+    : Number(durationHours);
+
+  // Auto-pick internal Quota Slot (seat_id) silently in background
+  const resolvedSeatObj = useMemo(() => {
+    if (seatType !== 'reserved') return null;
+
+    const exact = availableSeats.find(
+      (s) => Number(s.seat_number) === physicalSeatNum && Number(s.free_hours || 0) >= effectiveDuration
+    );
+    if (exact) return exact;
+
+    if (
+      initialSeat &&
+      !initialSeat.is_fully_occupied &&
+      Number(initialSeat.free_hours || 0) >= effectiveDuration
+    ) {
+      return initialSeat;
+    }
+
+    return (
+      availableSeats.find((s) => Number(s.free_hours || 0) >= effectiveDuration) ||
+      availableSeats[0] ||
+      seats[0] ||
+      null
+    );
+  }, [seatType, availableSeats, seats, physicalSeatNum, initialSeat, effectiveDuration]);
 
   const starts = useMemo(() => {
-    if (seatType !== 'reserved' || !selectedSeatObj) return [0];
-    return freeStarts(selectedSeatObj.hours || Array(24).fill(null), Number(durationHours));
-  }, [seatType, selectedSeatObj, durationHours]);
+    if (seatType !== 'reserved' || !resolvedSeatObj) return [0];
+    return freeStarts(resolvedSeatObj.hours || Array(24).fill(null), Number(durationHours));
+  }, [seatType, resolvedSeatObj, durationHours]);
 
   useEffect(() => {
     if (seatType === 'reserved' && starts.length > 0 && !starts.includes(Number(startHour))) {
       setStartHour(starts[0]);
     }
   }, [starts, seatType, startHour]);
-
-  const effectiveDuration = useSplitShift
-    ? shiftBlocks.reduce((s, b) => s + (Number(b.duration_hours) || 0), 0)
-    : Number(durationHours);
 
   const safeMonths = Math.max(1, Number(planMonths) || 1);
   const monthlyRate = getPlanFee(effectiveDuration, seatType === 'non_reserved');
@@ -158,12 +192,6 @@ export default function AdmissionModal({
   const discountAmount = isDemo ? 0 : Math.max(0, baseTotal - feeNum);
   const totalPayable = feeNum + regFeeApplied;
 
-  const handleSeatChange = (nextId) => {
-    setSeatId(nextId);
-    const found = seats.find((s) => String(s._id) === String(nextId));
-    if (found) setPhysicalSeatNumber(String(found.seat_number));
-  };
-
   const toggleDemo = (checked) => {
     setIsDemo(checked);
     if (checked) {
@@ -184,11 +212,14 @@ export default function AdmissionModal({
 
   const submit = async (e) => {
     e.preventDefault();
-    if (seatType === 'reserved' && !seatId) {
-      return toast.err(`Please select a ${labels.unit.toLowerCase()} quota slot.`);
+    if (seatType === 'reserved' && !resolvedSeatObj?._id) {
+      return toast.err(`No available ${labels.unit.toLowerCase()} capacity left.`);
+    }
+    if (seatType === 'reserved' && !physicalSeatNumber) {
+      return toast.err('Please enter a Seat Number.');
     }
     if (seatType === 'reserved' && !useSplitShift && starts.length === 0) {
-      return toast.err(`No free ${durationHours}h slot on this ${labels.unit.toLowerCase()}.`);
+      return toast.err(`No free ${durationHours}h slot available right now.`);
     }
 
     setBusy(true);
@@ -199,7 +230,7 @@ export default function AdmissionModal({
         body: {
           branch_id: activeBranchId,
           seat_type: seatType,
-          seat_id: seatType === 'reserved' ? seatId : null,
+          seat_id: seatType === 'reserved' ? resolvedSeatObj._id : null,
           physical_seat_number:
             seatType === 'reserved' && physicalSeatNumber ? Number(physicalSeatNumber) : undefined,
           name: name.trim(),
@@ -329,37 +360,20 @@ export default function AdmissionModal({
             </div>
           )}
 
-          {/* Quota Slot + Physical Seat Number */}
+          {/* Seat Number ONLY (Quota Slot removed from UI) */}
           {seatType === 'reserved' && (
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className={labelCls}>Quota Slot</label>
-                <select
-                  className={inputCls}
-                  value={seatId}
-                  onChange={(e) => handleSeatChange(e.target.value)}
-                  required
-                >
-                  {availableSeats.map((s) => (
-                    <option key={s._id} value={s._id}>
-                      Slot #{s.seat_number} ({s.free_hours}h free)
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className={labelCls}>Physical Seat Number *</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={9999}
-                  required
-                  className={`${inputCls} font-semibold`}
-                  placeholder="e.g. 39"
-                  value={physicalSeatNumber}
-                  onChange={(e) => setPhysicalSeatNumber(e.target.value)}
-                />
-              </div>
+            <div>
+              <label className={labelCls}>Seat Number *</label>
+              <input
+                type="number"
+                min={1}
+                max={9999}
+                required
+                className={`${inputCls} font-semibold`}
+                placeholder="e.g. 5"
+                value={physicalSeatNumber}
+                onChange={(e) => setPhysicalSeatNumber(e.target.value)}
+              />
             </div>
           )}
 
@@ -412,21 +426,23 @@ export default function AdmissionModal({
             </div>
           </div>
 
-          {/* Shift Timing + Split Shift Toggle */}
+          {/* Shift Timing + Split Shift (ONLY for Seat 5 to 10) */}
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-700">Shift Timing</span>
-              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={useSplitShift}
-                  onChange={(e) => setUseSplitShift(e.target.checked)}
-                />
-                Use Split Shifts
-              </label>
+              {canSplitShift && (
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={useSplitShift}
+                    onChange={(e) => setUseSplitShift(e.target.checked)}
+                  />
+                  Use Split Shifts
+                </label>
+              )}
             </div>
 
-            {useSplitShift ? (
+            {useSplitShift && canSplitShift ? (
               <ShiftBlocksEditor blocks={shiftBlocks} onChange={setShiftBlocks} />
             ) : (
               <div className="grid grid-cols-2 gap-2.5">
@@ -532,7 +548,7 @@ export default function AdmissionModal({
             </>
           )}
 
-          {/* Fee + Payment Mode (always visible — works for both Demo & Regular) */}
+          {/* Fee + Payment Mode (works for both Demo & Regular) */}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className={labelCls}>

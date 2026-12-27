@@ -9,10 +9,17 @@ import { applyOffer, calculateLateFine, fmtDate, fmtINR } from '../utils.js';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH_PRESETS = [1, 2, 3, 6, 12];
 
+function getMonthlyFee(student) {
+  const fee = Number(student?.fee_amount || 0);
+  const m = Math.max(1, Number(student?.plan_months) || 1);
+  return m > 1 ? Math.round(fee / m) : fee;
+}
+
 export default function FeeLedgerModal({ student, onClose, onRenewed }) {
   const { library, can } = useAuth();
   const toast = useToast();
 
+  const monthlyFee = getMonthlyFee(student);
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(currentYear);
   const [payments, setPayments] = useState([]);
@@ -22,7 +29,7 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
   const [showRenew, setShowRenew] = useState(false);
   const [months, setMonths] = useState(1);
   const [offerIdx, setOfferIdx] = useState('');
-  const [amount, setAmount] = useState(String(student.fee_amount || 0));
+  const [amount, setAmount] = useState(String(monthlyFee));
   const [lateFee, setLateFee] = useState(() => String(calculateLateFine(student, library)));
   const [mode, setMode] = useState('Cash');
   const [busy, setBusy] = useState(false);
@@ -43,13 +50,14 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
     loadHistory();
   }, [loadHistory]);
 
-  // Map 12 months for selected year (billing start month + multi-month split)
+  // Map 12 months for selected year (billing start date + multi-month split + exact cycle date)
   const monthGrid = useMemo(() => {
     const grid = MONTHS.map((label, mIdx) => ({
       label,
       mIdx,
       payments: [],
       total: 0,
+      cycleDate: null,
     }));
 
     for (const p of payments) {
@@ -71,10 +79,17 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
       if (Number.isNaN(startDt.getTime())) continue;
 
       for (let i = 0; i < mCount; i++) {
-        const slotDt = new Date(startDt.getFullYear(), startDt.getMonth() + i, 1);
+        const targetMonth = startDt.getMonth() + i;
+        const slotDt = new Date(startDt.getFullYear(), targetMonth, startDt.getDate());
+        const normalizedMonth = ((targetMonth % 12) + 12) % 12;
+        if (slotDt.getMonth() !== normalizedMonth) {
+          slotDt.setDate(0);
+        }
+
         if (slotDt.getFullYear() === year) {
           const cell = grid[slotDt.getMonth()];
           cell.total += i === 0 ? baseAmt + remainder : baseAmt;
+          cell.cycleDate = slotDt;
           cell.payments.push(p);
         }
       }
@@ -86,7 +101,7 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
   const yearTotal = useMemo(() => monthGrid.reduce((s, m) => s + m.total, 0), [monthGrid]);
 
   const safeMonths = Math.max(1, Number(months) || 1);
-  const baseTotal = Number(student.fee_amount || 0) * safeMonths;
+  const baseTotal = monthlyFee * safeMonths;
   const offers = library?.offers || [];
 
   const evaluatedOffers = useMemo(
@@ -161,7 +176,7 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
             <h3 className="text-sm font-semibold">{student.name}</h3>
             <p className="text-[11px] text-emerald-100">
               {student.seat_type === 'non_reserved' ? 'Non-Reserved' : `Seat #${student.seat_number}`} ·
-              Monthly Fee: {fmtINR(student.fee_amount)} · Valid Till: {fmtDate(student.expiry_date)}
+              Monthly Fee: {fmtINR(monthlyFee)} · Valid Till: {fmtDate(student.expiry_date)}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -221,7 +236,7 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
                           </p>
                           <p className="text-[10px] text-slate-500">{latest?.payment_mode}</p>
                           <p className="text-[9px] text-slate-400 tabular-nums">
-                            Paid {fmtDate(latest?.paid_at)}
+                            {fmtDate(m.cycleDate || latest?.paid_at)}
                           </p>
                         </div>
                       ) : (

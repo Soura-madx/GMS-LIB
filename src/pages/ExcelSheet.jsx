@@ -801,7 +801,11 @@ export default function ExcelSheet() {
                               onClick={() => setFeeStudent(st)}
                               className="font-semibold text-slate-900 tabular-nums hover:text-[#107C41] hover:underline"
                             >
-                              {fmtINR(st.fee_amount)}
+                              {fmtINR(
+  Number(st.plan_months) > 1
+    ? Math.round(Number(st.fee_amount || 0) / Number(st.plan_months))
+    : Number(st.fee_amount || 0)
+)}
                             </button>
                           )}
                         </td>

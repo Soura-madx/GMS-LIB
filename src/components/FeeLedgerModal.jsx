@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Loader2, IndianRupee, RefreshCw, CheckCircle2, Calendar } from 'lucide-react';
+import {
+  X,
+  Loader2,
+  IndianRupee,
+  RefreshCw,
+  CheckCircle2,
+  Calendar,
+  Clock,
+  Edit3,
+  Check,
+} from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from './Toast.jsx';
@@ -15,7 +25,17 @@ function getMonthlyFee(student) {
   return m > 1 ? Math.round(fee / m) : fee;
 }
 
-export default function FeeLedgerModal({ student, onClose, onRenewed }) {
+function toDateInput(val) {
+  if (!val) return '';
+  const d = new Date(val);
+  if (Number.isNaN(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShift }) {
   const { library, can } = useAuth();
   const toast = useToast();
 
@@ -33,6 +53,16 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
   const [lateFee, setLateFee] = useState(() => String(calculateLateFine(student, library)));
   const [mode, setMode] = useState('Cash');
   const [busy, setBusy] = useState(false);
+
+  // Edit Payment History state
+  const [editingPaymentId, setEditingPaymentId] = useState(null);
+  const [editDraft, setEditDraft] = useState({
+    amount: '',
+    months: '1',
+    payment_mode: 'Cash',
+    join_date: '',
+  });
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
@@ -157,7 +187,56 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
     }
   };
 
+  const startEditPayment = (p) => {
+    setEditingPaymentId(p._id || p.id);
+    setEditDraft({
+      amount: String(p.amount ?? 0),
+      months: String(p.months ?? 1),
+      payment_mode: p.payment_mode || 'Cash',
+      join_date: toDateInput(p.join_date || p.paid_at || p.createdAt),
+    });
+  };
+
+  const saveEditPayment = async (p) => {
+    const pid = p._id || p.id;
+    const mCount = Math.max(1, Math.min(24, Number(editDraft.months) || 1));
+    const amt = Math.max(0, Number(editDraft.amount) || 0);
+
+    // Recalculate expiry_date from selected billing start date + months
+    let nextExpiry = p.expiry_date || null;
+    if (editDraft.join_date) {
+      const dt = new Date(editDraft.join_date);
+      if (!Number.isNaN(dt.getTime())) {
+        dt.setMonth(dt.getMonth() + mCount);
+        nextExpiry = toDateInput(dt);
+      }
+    }
+
+    setSavingEdit(true);
+    try {
+      await api(`/payments/${pid}`, {
+        method: 'PUT',
+        body: {
+          amount: amt,
+          months: mCount,
+          payment_mode: editDraft.payment_mode,
+          join_date: editDraft.join_date || undefined,
+          expiry_date: nextExpiry || undefined,
+        },
+      });
+      toast.ok('Payment history updated!');
+      setEditingPaymentId(null);
+      await loadHistory();
+      onRenewed();
+    } catch (err) {
+      toast.err(err.message || 'Could not update payment');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
   const canRenew = student.status === 'active' && can('can_renew_fee');
+  const canChangeShift = student.status !== 'vacated' && can('can_assign_student') && typeof onOpenShift === 'function';
   const yearOptions = [currentYear - 1, currentYear, currentYear + 1, currentYear + 2];
 
   return createPortal(
@@ -249,36 +328,60 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
             )}
           </div>
 
-          {/* Renew Section */}
-          {canRenew && (
+          {/* Renew + Change Shift Actions */}
+          {(canRenew || canChangeShift) && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
               {!showRenew ? (
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="font-semibold text-slate-800">Renew Membership</p>
+                    <p className="font-semibold text-slate-800">Renew / Shift Timing</p>
                     <p className="text-[11px] text-slate-500">
-                      Collect fee and extend expiry date
+                      Collect renewal fee or update student shift timing
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowRenew(true)}
-                    className="flex items-center gap-1.5 rounded-lg bg-[#107C41] px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
-                  >
-                    <RefreshCw size={13} /> Renew Now
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canChangeShift && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenShift(student)}
+                        className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      >
+                        <Clock size={13} /> Change Shift
+                      </button>
+                    )}
+                    {canRenew && (
+                      <button
+                        type="button"
+                        onClick={() => setShowRenew(true)}
+                        className="flex items-center gap-1.5 rounded-lg bg-[#107C41] px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                      >
+                        <RefreshCw size={13} /> Renew Now
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <form onSubmit={handleRenew} className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-slate-900">Collect Renewal Fee</span>
-                    <button
-                      type="button"
-                      onClick={() => setShowRenew(false)}
-                      className="text-[11px] text-slate-500 hover:text-slate-800"
-                    >
-                      Cancel
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {canChangeShift && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenShift(student)}
+                          className="flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                        >
+                          <Clock size={11} /> Shift Timing
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowRenew(false)}
+                        className="text-[11px] text-slate-500 hover:text-slate-800"
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -359,6 +462,118 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
                   </button>
                 </form>
               )}
+            </div>
+          )}
+
+          {/* Editable Payment History */}
+          {!loading && payments.length > 0 && (
+            <div className="space-y-2 border-t border-slate-200 pt-3">
+              <p className="font-semibold text-slate-700">Payment History (Edit if wrong month/amount)</p>
+              <div className="space-y-1.5">
+                {payments.map((p) => {
+                  const pid = p._id || p.id;
+                  const isEditing = editingPaymentId === pid;
+                  return (
+                    <div
+                      key={pid}
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2"
+                    >
+                      {isEditing ? (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                            <div>
+                              <label className="mb-0.5 block text-[10px] text-slate-500">Amount (₹)</label>
+                              <input
+                                type="number"
+                                min={0}
+                                value={editDraft.amount}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, amount: e.target.value }))}
+                                className="h-8 w-full rounded border border-slate-300 px-2 font-semibold"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-0.5 block text-[10px] text-slate-500">Months</label>
+                              <input
+                                type="number"
+                                min={1}
+                                max={24}
+                                value={editDraft.months}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, months: e.target.value }))}
+                                className="h-8 w-full rounded border border-slate-300 px-2"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-0.5 block text-[10px] text-slate-500">Mode</label>
+                              <select
+                                value={editDraft.payment_mode}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, payment_mode: e.target.value }))}
+                                className="h-8 w-full rounded border border-slate-300 bg-white px-2"
+                              >
+                                <option value="Cash">Cash</option>
+                                <option value="UPI">UPI</option>
+                                <option value="Bank">Bank</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="mb-0.5 block text-[10px] text-slate-500">Start Date</label>
+                              <input
+                                type="date"
+                                value={editDraft.join_date}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, join_date: e.target.value }))}
+                                className="h-8 w-full rounded border border-slate-300 px-1.5"
+                              />
+                            </div>
+                          </div>
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingPaymentId(null)}
+                              className="rounded border border-slate-300 px-2.5 py-1 text-[11px] text-slate-600"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingEdit}
+                              onClick={() => saveEditPayment(p)}
+                              className="flex items-center gap-1 rounded bg-[#107C41] px-3 py-1 text-[11px] font-semibold text-white disabled:opacity-60"
+                            >
+                              {savingEdit ? <Loader2 size={11} className="animate-spin" /> : <Check size={11} />}
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="font-semibold text-slate-900 tabular-nums">
+                              {fmtINR(p.amount)}
+                            </span>
+                            <span className="mx-1.5 text-slate-300">·</span>
+                            <span className="capitalize text-slate-600">{p.type || 'fee'}</span>
+                            <span className="mx-1.5 text-slate-300">·</span>
+                            <span className="text-slate-600">{p.months || 1} mo</span>
+                            <span className="mx-1.5 text-slate-300">·</span>
+                            <span className="text-slate-500">{p.payment_mode}</span>
+                            <p className="text-[10px] text-slate-400">
+                              Start: {fmtDate(p.join_date || p.paid_at)} · Paid: {fmtDate(p.paid_at)}
+                            </p>
+                          </div>
+                          {can('can_renew_fee') && (
+                            <button
+                              type="button"
+                              onClick={() => startEditPayment(p)}
+                              className="flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-[#107C41] hover:text-[#107C41]"
+                            >
+                              <Edit3 size={11} /> Edit
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

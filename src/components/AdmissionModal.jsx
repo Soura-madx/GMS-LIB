@@ -150,7 +150,10 @@ export default function AdmissionModal({
     setFeeAmount(String(selectedOffer ? selectedOffer.finalPrice : baseTotal));
   }, [baseTotal, isDemo, selectedOffer?.idx, selectedOffer?.finalPrice]);
 
-  const regFeeApplied = !isDemo && admissionMode === 'paid' && configuredRegFee > 0 && includeRegFee ? configuredRegFee : 0;
+  const regFeeApplied =
+    !isDemo && admissionMode === 'paid' && configuredRegFee > 0 && includeRegFee
+      ? configuredRegFee
+      : 0;
   const feeNum = Math.max(0, Number(feeAmount) || 0);
   const discountAmount = isDemo ? 0 : Math.max(0, baseTotal - feeNum);
   const totalPayable = feeNum + regFeeApplied;
@@ -467,7 +470,7 @@ export default function AdmissionModal({
             )}
           </div>
 
-          {/* Plan Months + Offer + Fee */}
+          {/* Plan Months + Offer + Reg Fee (hidden in Demo) */}
           {!isDemo && (
             <>
               <div className="flex flex-wrap items-center gap-1.5">
@@ -526,48 +529,51 @@ export default function AdmissionModal({
                   />
                 </label>
               )}
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className={labelCls}>Monthly / Plan Fee (₹)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    className={`${inputCls} font-semibold`}
-                    value={feeAmount}
-                    onChange={(e) => setFeeAmount(e.target.value)}
-                    required
-                  />
-                </div>
-                {admissionMode === 'paid' ? (
-                  <div>
-                    <label className={labelCls}>Payment Mode</label>
-                    <select
-                      className={inputCls}
-                      value={paymentMode}
-                      onChange={(e) => setPaymentMode(e.target.value)}
-                    >
-                      <option value="Cash">Cash</option>
-                      <option value="UPI">UPI</option>
-                      <option value="Bank">Bank</option>
-                    </select>
-                  </div>
-                ) : (
-                  <div>
-                    <label className={labelCls}>Pending Grace Days</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={30}
-                      className={inputCls}
-                      value={pendingDays}
-                      onChange={(e) => setPendingDays(e.target.value)}
-                    />
-                  </div>
-                )}
-              </div>
             </>
           )}
+
+          {/* Fee + Payment Mode (always visible — works for both Demo & Regular) */}
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className={labelCls}>
+                {isDemo ? 'Demo Fee (₹)' : 'Monthly / Plan Fee (₹)'}
+              </label>
+              <input
+                type="number"
+                min={0}
+                className={`${inputCls} font-semibold`}
+                value={feeAmount}
+                onChange={(e) => setFeeAmount(e.target.value)}
+                required
+              />
+            </div>
+            {admissionMode === 'paid' || isDemo ? (
+              <div>
+                <label className={labelCls}>Payment Mode</label>
+                <select
+                  className={inputCls}
+                  value={paymentMode}
+                  onChange={(e) => setPaymentMode(e.target.value)}
+                >
+                  <option value="Cash">Cash</option>
+                  <option value="UPI">UPI</option>
+                  <option value="Bank">Bank</option>
+                </select>
+              </div>
+            ) : (
+              <div>
+                <label className={labelCls}>Pending Grace Days</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  className={inputCls}
+                  value={pendingDays}
+                  onChange={(e) => setPendingDays(e.target.value)}
+                />
+              </div>
+            )}
+          </div>
 
           {/* Dates */}
           <div className="grid grid-cols-2 gap-2.5">
@@ -608,7 +614,7 @@ export default function AdmissionModal({
             {admissionMode === 'pending'
               ? 'Save as Pending Approval'
               : isDemo
-              ? `Start ${demoDays}-Day Demo`
+              ? `Start ${demoDays}-Day Demo${feeNum > 0 ? ` · ${fmtINR(feeNum)}` : ' (Free)'}`
               : `Confirm Admission · ${fmtINR(totalPayable)}`}
           </button>
         </form>

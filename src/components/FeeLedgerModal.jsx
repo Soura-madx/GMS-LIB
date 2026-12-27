@@ -43,16 +43,44 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
     loadHistory();
   }, [loadHistory]);
 
-  // Map 12 months for selected year
+  // Map 12 months for selected year (billing start month + multi-month split)
   const monthGrid = useMemo(() => {
-    return MONTHS.map((label, mIdx) => {
-      const matched = payments.filter((p) => {
-        const dt = new Date(p.paid_at || p.createdAt);
-        return !Number.isNaN(dt.getTime()) && dt.getFullYear() === year && dt.getMonth() === mIdx;
-      });
-      const total = matched.reduce((sum, p) => sum + Number(p.amount || 0), 0);
-      return { label, mIdx, payments: matched, total };
-    });
+    const grid = MONTHS.map((label, mIdx) => ({
+      label,
+      mIdx,
+      payments: [],
+      total: 0,
+    }));
+
+    for (const p of payments) {
+      const mCount = Math.max(1, Number(p.months) || 1);
+      const totalAmt = Number(p.amount || 0);
+      const baseAmt = Math.floor(totalAmt / mCount);
+      const remainder = totalAmt - baseAmt * mCount;
+
+      let startDt = null;
+      if ((p.type === 'join' || p.type === 'reopen') && p.join_date) {
+        startDt = new Date(p.join_date);
+      } else if (p.type === 'renew' && p.expiry_date) {
+        startDt = new Date(p.expiry_date);
+        startDt.setMonth(startDt.getMonth() - mCount);
+      } else {
+        startDt = new Date(p.paid_at || p.createdAt);
+      }
+
+      if (Number.isNaN(startDt.getTime())) continue;
+
+      for (let i = 0; i < mCount; i++) {
+        const slotDt = new Date(startDt.getFullYear(), startDt.getMonth() + i, 1);
+        if (slotDt.getFullYear() === year) {
+          const cell = grid[slotDt.getMonth()];
+          cell.total += i === 0 ? baseAmt + remainder : baseAmt;
+          cell.payments.push(p);
+        }
+      }
+    }
+
+    return grid;
   }, [payments, year]);
 
   const yearTotal = useMemo(() => monthGrid.reduce((s, m) => s + m.total, 0), [monthGrid]);
@@ -115,7 +143,7 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
   };
 
   const canRenew = student.status === 'active' && can('can_renew_fee');
-  const yearOptions = [currentYear - 1, currentYear, currentYear + 1];
+  const yearOptions = [currentYear - 1, currentYear, currentYear + 1, currentYear + 2];
 
   return createPortal(
     <div
@@ -193,7 +221,7 @@ export default function FeeLedgerModal({ student, onClose, onRenewed }) {
                           </p>
                           <p className="text-[10px] text-slate-500">{latest?.payment_mode}</p>
                           <p className="text-[9px] text-slate-400 tabular-nums">
-                            {fmtDate(latest?.paid_at)}
+                            Paid {fmtDate(latest?.paid_at)}
                           </p>
                         </div>
                       ) : (

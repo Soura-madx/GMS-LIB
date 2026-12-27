@@ -27,7 +27,8 @@ export default function AdmissionModal({
   onClose,
   onSuccess,
 }) {
-  const { library, activeBranchId } = useAuth();
+  const { user, library, activeBranchId } = useAuth();
+  const isOwner = user?.role === 'owner';
   const toast = useToast();
   const labels = spaceLabels(library?.business_type);
   const hasNonRes = Boolean(library?.features?.reserve_non_reserve);
@@ -66,7 +67,7 @@ export default function AdmissionModal({
   const defaultDur = Number(plans[0]?.hours || 12);
 
   const [seatType, setSeatType] = useState('reserved');
-  const [admissionMode, setAdmissionMode] = useState('paid'); // 'paid' | 'pending'
+  const [admissionMode, setAdmissionMode] = useState(isOwner ? 'paid' : 'pending');
   const [pendingDays, setPendingDays] = useState('3');
   const [physicalSeatNumber, setPhysicalSeatNumber] = useState(
     firstSeat ? String(firstSeat.seat_number) : ''
@@ -184,12 +185,14 @@ export default function AdmissionModal({
     setFeeAmount(String(selectedOffer ? selectedOffer.finalPrice : baseTotal));
   }, [baseTotal, isDemo, selectedOffer?.idx, selectedOffer?.finalPrice]);
 
+  const finalMode = isOwner ? admissionMode : 'pending';
+  const finalDemo = isOwner && isDemo;
   const regFeeApplied =
-    !isDemo && admissionMode === 'paid' && configuredRegFee > 0 && includeRegFee
+    !finalDemo && finalMode === 'paid' && configuredRegFee > 0 && includeRegFee
       ? configuredRegFee
       : 0;
   const feeNum = Math.max(0, Number(feeAmount) || 0);
-  const discountAmount = isDemo ? 0 : Math.max(0, baseTotal - feeNum);
+  const discountAmount = finalDemo ? 0 : Math.max(0, baseTotal - feeNum);
   const totalPayable = feeNum + regFeeApplied;
 
   const toggleDemo = (checked) => {
@@ -207,7 +210,7 @@ export default function AdmissionModal({
   const selectMonths = (m) => {
     const val = m === '' ? '' : Math.max(1, Math.min(24, Number(m)));
     setPlanMonths(val);
-    if (!isDemo && val) setExpiryDate(addMonthsInput(joinDate, val));
+    if (!finalDemo && val) setExpiryDate(addMonthsInput(joinDate, val));
   };
 
   const submit = async (e) => {
@@ -236,9 +239,9 @@ export default function AdmissionModal({
           name: name.trim(),
           phone,
           notes: combinedNotes,
-          is_demo: isDemo,
-          admission_mode: isDemo ? 'paid' : admissionMode,
-          pending_days: admissionMode === 'pending' ? Math.max(0, Number(pendingDays) || 0) : 0,
+          is_demo: finalDemo,
+          admission_mode: finalDemo ? 'paid' : finalMode,
+          pending_days: finalMode === 'pending' ? Math.max(0, Number(pendingDays) || 0) : 0,
           start_hour: useSplitShift
             ? Number(shiftBlocks[0]?.start_hour || 0)
             : seatType === 'reserved'
@@ -246,7 +249,7 @@ export default function AdmissionModal({
             : 0,
           duration_hours: effectiveDuration,
           shift_blocks: useSplitShift ? shiftBlocks : null,
-          plan_months: isDemo ? 1 : safeMonths,
+          plan_months: finalDemo ? 1 : safeMonths,
           fee_amount: feeNum,
           registration_fee: regFeeApplied,
           offer_label: selectedOffer?.offer?.label || '',
@@ -257,7 +260,7 @@ export default function AdmissionModal({
         },
       });
       toast.ok(
-        admissionMode === 'pending'
+        finalMode === 'pending'
           ? `${name} added as Pending Approval.`
           : res.receipt_sent
           ? `${name} admitted & WhatsApp receipt sent.`
@@ -297,44 +300,50 @@ export default function AdmissionModal({
         </div>
 
         <form onSubmit={submit} className="flex-1 space-y-3.5 overflow-y-auto p-5 text-xs">
-          {/* Paid vs Pending + Demo */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
-              <button
-                type="button"
-                onClick={() => setAdmissionMode('paid')}
-                className={`rounded-md px-3 py-1.5 font-medium transition ${
-                  admissionMode === 'paid' ? 'bg-[#107C41] text-white' : 'text-slate-600'
-                }`}
-              >
-                Paid Admission
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsDemo(false);
-                  setAdmissionMode('pending');
-                }}
-                className={`rounded-md px-3 py-1.5 font-medium transition ${
-                  admissionMode === 'pending' ? 'bg-amber-600 text-white' : 'text-slate-600'
-                }`}
-              >
-                Pending Payment
-              </button>
-            </div>
+          {/* Paid vs Pending + Demo (Owner Only; Staff always Pending) */}
+          {isOwner ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setAdmissionMode('paid')}
+                  className={`rounded-md px-3 py-1.5 font-medium transition ${
+                    admissionMode === 'paid' ? 'bg-[#107C41] text-white' : 'text-slate-600'
+                  }`}
+                >
+                  Paid Admission
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsDemo(false);
+                    setAdmissionMode('pending');
+                  }}
+                  className={`rounded-md px-3 py-1.5 font-medium transition ${
+                    admissionMode === 'pending' ? 'bg-amber-600 text-white' : 'text-slate-600'
+                  }`}
+                >
+                  Pending Payment
+                </button>
+              </div>
 
-            {library?.demo_enabled !== false && admissionMode === 'paid' && (
-              <label className="flex cursor-pointer items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-700">
-                <input
-                  type="checkbox"
-                  className="accent-sky-600"
-                  checked={isDemo}
-                  onChange={(e) => toggleDemo(e.target.checked)}
-                />
-                <Sparkles size={11} /> {demoDays}d Demo
-              </label>
-            )}
-          </div>
+              {library?.demo_enabled !== false && admissionMode === 'paid' && (
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-medium text-sky-700">
+                  <input
+                    type="checkbox"
+                    className="accent-sky-600"
+                    checked={isDemo}
+                    onChange={(e) => toggleDemo(e.target.checked)}
+                  />
+                  <Sparkles size={11} /> {demoDays}d Demo
+                </label>
+              )}
+            </div>
+          ) : (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800">
+              Staff Entry: Student will be saved as <strong>Pending</strong> until Owner approves.
+            </div>
+          )}
 
           {/* Reserved / Non-Reserved */}
           {hasNonRes && (
@@ -360,7 +369,7 @@ export default function AdmissionModal({
             </div>
           )}
 
-          {/* Seat Number ONLY (Quota Slot removed from UI) */}
+          {/* Seat Number ONLY */}
           {seatType === 'reserved' && (
             <div>
               <label className={labelCls}>Seat Number *</label>
@@ -486,8 +495,8 @@ export default function AdmissionModal({
             )}
           </div>
 
-          {/* Plan Months + Offer + Reg Fee (hidden in Demo) */}
-          {!isDemo && (
+          {/* Plan Months + Offer + Reg Fee */}
+          {!finalDemo && (
             <>
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 text-[11px] font-medium text-slate-600">Months:</span>
@@ -535,7 +544,7 @@ export default function AdmissionModal({
                 </div>
               )}
 
-              {admissionMode === 'paid' && configuredRegFee > 0 && (
+              {finalMode === 'paid' && configuredRegFee > 0 && (
                 <label className="flex cursor-pointer items-center justify-between rounded border border-slate-200 bg-slate-50 px-3 py-2">
                   <span>Include Registration Fee ({fmtINR(configuredRegFee)})</span>
                   <input
@@ -548,11 +557,11 @@ export default function AdmissionModal({
             </>
           )}
 
-          {/* Fee + Payment Mode (works for both Demo & Regular) */}
+          {/* Fee + Payment Mode */}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
               <label className={labelCls}>
-                {isDemo ? 'Demo Fee (₹)' : 'Monthly / Plan Fee (₹)'}
+                {finalDemo ? 'Demo Fee (₹)' : 'Monthly / Plan Fee (₹)'}
               </label>
               <input
                 type="number"
@@ -563,7 +572,7 @@ export default function AdmissionModal({
                 required
               />
             </div>
-            {admissionMode === 'paid' || isDemo ? (
+            {finalMode === 'paid' || finalDemo ? (
               <div>
                 <label className={labelCls}>Payment Mode</label>
                 <select
@@ -603,7 +612,7 @@ export default function AdmissionModal({
                   const val = e.target.value;
                   setJoinDate(val);
                   if (val) {
-                    setExpiryDate(isDemo ? addDaysInput(val, demoDays) : addMonthsInput(val, safeMonths));
+                    setExpiryDate(finalDemo ? addDaysInput(val, demoDays) : addMonthsInput(val, safeMonths));
                   }
                 }}
                 required
@@ -627,9 +636,9 @@ export default function AdmissionModal({
             className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#107C41] text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
           >
             {busy && <Loader2 size={15} className="animate-spin" />}
-            {admissionMode === 'pending'
+            {finalMode === 'pending'
               ? 'Save as Pending Approval'
-              : isDemo
+              : finalDemo
               ? `Start ${demoDays}-Day Demo${feeNum > 0 ? ` · ${fmtINR(feeNum)}` : ' (Free)'}`
               : `Confirm Admission · ${fmtINR(totalPayable)}`}
           </button>

@@ -92,7 +92,8 @@ function BulkConfirmModal({ busy, onCancel, onConfirm, dueCount }) {
 }
 
 export default function ExcelSheet() {
-  const { library, branches, activeBranchId, selectBranch, logout, can } = useAuth();
+  const { user, library, branches, activeBranchId, selectBranch, logout, can } = useAuth();
+  const isOwner = user?.role === 'owner';
   const toast = useToast();
   const labels = spaceLabels(library?.business_type);
   const hasNonRes = Boolean(library?.features?.reserve_non_reserve);
@@ -106,7 +107,7 @@ export default function ExcelSheet() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('all');
+  const [filter, setFilter] = useState('all'); // all | active | expiring | expired | demo | pending | reserved | non_reserved | free | vacated
 
   // WhatsApp-style Pin on Reserved Seats (persisted per branch)
   const pinStorageKey = `rf_pinned_seats_${activeBranchId || 'default'}`;
@@ -137,7 +138,7 @@ export default function ExcelSheet() {
     });
   };
 
-  // Modals / Drawers
+  // Modals / Drawers (NO StudentDetailModal!)
   const [admissionSeat, setAdmissionSeat] = useState(null);
   const [showAdmission, setShowAdmission] = useState(false);
   const [reopenStudent, setReopenStudent] = useState(null);
@@ -335,6 +336,7 @@ export default function ExcelSheet() {
       );
     });
 
+    // Sort pinned reserved seats to top (WhatsApp Pin behavior)
     return [...list].sort((a, b) => {
       const aPin = pinnedIds.includes(a.rowKey) ? 0 : 1;
       const bPin = pinnedIds.includes(b.rowKey) ? 0 : 1;
@@ -410,11 +412,6 @@ export default function ExcelSheet() {
     const lines = [header.join(',')];
     filteredRows.forEach((r, idx) => {
       const st = r.student;
-      const perMonthFee = st
-        ? Number(st.plan_months) > 1
-          ? Math.round(Number(st.fee_amount || 0) / Number(st.plan_months))
-          : Number(st.fee_amount || 0)
-        : '';
       lines.push(
         [
           idx + 1,
@@ -424,7 +421,7 @@ export default function ExcelSheet() {
           st ? `"${extractCourseName(st.notes).replace(/"/g, '""')}"` : '',
           st ? `"${getShiftTimingText(st).replace(/"/g, '""')}"` : '',
           st ? getShiftHoursText(st) : '',
-          perMonthFee,
+          st ? Number(st.fee_amount || 0) : '',
           st?.join_date ? fmtDate(st.join_date) : '',
           st?.expiry_date ? fmtDate(st.expiry_date) : '',
           st ? extractAadharNumber(st.notes) : '',
@@ -468,9 +465,10 @@ export default function ExcelSheet() {
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F3F4F6] text-slate-900">
-      {/* Top Single-Dashboard Excel Header */}
+      {/* Top Single-Dashboard Excel Header (NO Navbar!) */}
       <header className="sticky top-0 z-30 border-b border-slate-300 bg-[#107C41] text-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+          {/* Left: Library Name + Branch Selection */}
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-sm font-bold tracking-tight sm:text-base">
               {library?.name || 'ReadFlix Pro'}
@@ -492,6 +490,7 @@ export default function ExcelSheet() {
             )}
           </div>
 
+          {/* Right: One Tap Bulk Message, Add Admission, Enquiry, Settings Icon, CSV, Refresh, Logout */}
           <div className="flex flex-wrap items-center gap-1.5">
             {waEnabled && can('can_send_bulk_wa') && (
               <button
@@ -623,7 +622,7 @@ export default function ExcelSheet() {
         </div>
       </header>
 
-      {/* Main Excel Sheet Table */}
+      {/* Main Excel Sheet Table (ONLY Clean Label Names in Headers!) */}
       <main className="flex-1 overflow-auto p-2 sm:p-3">
         <div className="overflow-x-auto rounded border border-slate-300 bg-white shadow-sm">
           {loading ? (
@@ -661,6 +660,7 @@ export default function ExcelSheet() {
                   filteredRows.map((row, idx) => {
                     const st = row.student;
                     const isPinned = pinnedIds.includes(row.rowKey);
+                    // Color code ONLY on Name (non-editable) & Phone number
                     const namePhoneCls = st ? getNameNumberColorClass(st) : '';
                     const courseTxt = st ? extractCourseName(st.notes) : '';
                     const aadharTxt = st ? extractAadharNumber(st.notes) : '';
@@ -677,10 +677,12 @@ export default function ExcelSheet() {
                             : 'bg-[#FAFBFB]'
                         } hover:bg-slate-50`}
                       >
+                        {/* 1. S.N. */}
                         <td className="border border-slate-300 bg-slate-100/70 px-2 py-2 text-center text-[11px] font-medium text-slate-500 tabular-nums">
                           {idx + 1}
                         </td>
 
+                        {/* 2. Seat Number (Physical) + WhatsApp-style Pin on Reserved Seats */}
                         <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-slate-900 tabular-nums">
                           <div className="flex items-center justify-center gap-1">
                             {row.isReserved && !row.isVacated && (
@@ -701,6 +703,7 @@ export default function ExcelSheet() {
                           </div>
                         </td>
 
+                        {/* 3. Student Name (Color-coded, NOT editable!) */}
                         <td className={`border border-slate-300 px-3 py-2 ${namePhoneCls}`}>
                           {row.isSeatEmpty ? (
                             <span className="italic text-slate-400">Vacant</span>
@@ -709,6 +712,7 @@ export default function ExcelSheet() {
                           )}
                         </td>
 
+                        {/* 4. Phone (Color-coded + Inline Edit) */}
                         <td className={`group border border-slate-300 px-3 py-2 ${namePhoneCls}`}>
                           {!st ? (
                             <span className="text-slate-300">—</span>
@@ -762,10 +766,12 @@ export default function ExcelSheet() {
                           )}
                         </td>
 
+                        {/* 5. Course Name */}
                         <td className="border border-slate-300 px-3 py-2 text-slate-700">
                           {courseTxt || <span className="text-slate-300">—</span>}
                         </td>
 
+                        {/* 6. Shift Timing (Click -> ShiftTimingModal with Split Shift ONLY) */}
                         <td className="border border-slate-300 px-3 py-2">
                           {!st ? (
                             <span className="text-slate-300">—</span>
@@ -781,10 +787,12 @@ export default function ExcelSheet() {
                           )}
                         </td>
 
+                        {/* 7. Shift Slot */}
                         <td className="border border-slate-300 px-2 py-2 text-center font-medium text-slate-700 tabular-nums">
                           {st ? getShiftHoursText(st) : <span className="text-slate-300">—</span>}
                         </td>
 
+                        {/* 8. Monthly Fee (Click -> 12-Month Fee Ledger Modal + Year + Renew) */}
                         <td className="border border-slate-300 px-3 py-2 text-right">
                           {!st ? (
                             <span className="text-slate-300">—</span>
@@ -794,27 +802,27 @@ export default function ExcelSheet() {
                               onClick={() => setFeeStudent(st)}
                               className="font-semibold text-slate-900 tabular-nums hover:text-[#107C41] hover:underline"
                             >
-                              {fmtINR(
-                                Number(st.plan_months) > 1
-                                  ? Math.round(Number(st.fee_amount || 0) / Number(st.plan_months))
-                                  : Number(st.fee_amount || 0)
-                              )}
+                              {fmtINR(Number(st.plan_months) > 1 ? Math.round(Number(st.fee_amount || 0) / Number(st.plan_months)) : Number(st.fee_amount || 0))}
                             </button>
                           )}
                         </td>
 
+                        {/* 9. Join Date */}
                         <td className="border border-slate-300 px-2 py-2 text-center text-slate-600 tabular-nums">
                           {st ? fmtDate(st.join_date) : <span className="text-slate-300">—</span>}
                         </td>
 
+                        {/* 10. Expiry Date */}
                         <td className="border border-slate-300 px-2 py-2 text-center text-slate-800 tabular-nums">
                           {st ? fmtDate(st.expiry_date) : <span className="text-slate-300">—</span>}
                         </td>
 
+                        {/* 11. Aadhar Number */}
                         <td className="border border-slate-300 px-2 py-2 text-center font-mono text-slate-700 tabular-nums">
                           {aadharTxt || <span className="text-slate-300">—</span>}
                         </td>
 
+                        {/* 12. WhatsApp Button */}
                         <td className="border border-slate-300 px-2 py-2 text-center">
                           {st && waUrl ? (
                             <a
@@ -830,6 +838,7 @@ export default function ExcelSheet() {
                           )}
                         </td>
 
+                        {/* 13. Actions */}
                         <td className="border border-slate-300 px-2 py-2 text-center">
                           {row.isSeatEmpty ? (
                             can('can_assign_student') ? (
@@ -860,7 +869,7 @@ export default function ExcelSheet() {
                             )
                           ) : row.isPending ? (
                             <div className="flex items-center justify-center gap-1">
-                              {can('can_renew_fee') && (
+                              {isOwner ? (
                                 <button
                                   type="button"
                                   onClick={() => setApproveStudent(st)}
@@ -868,6 +877,10 @@ export default function ExcelSheet() {
                                 >
                                   <CheckCircle2 size={10} /> Approve
                                 </button>
+                              ) : (
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  Pending
+                                </span>
                               )}
                               {can('can_vacate_student') && (
                                 <button
@@ -904,7 +917,7 @@ export default function ExcelSheet() {
         </div>
       </main>
 
-      {/* Modals & Sidebars */}
+      {/* Modals & Sidebars (ZERO StudentDetailModal!) */}
       {showAdmission && (
         <AdmissionModal
           seats={data?.seats || []}

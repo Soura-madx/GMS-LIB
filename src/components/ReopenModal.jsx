@@ -18,9 +18,12 @@ import {
 import { getShiftBlocks } from '../utils/studentFormat.js';
 
 const MONTH_PRESETS = [1, 2, 3, 6, 12];
+const SPLIT_SHIFT_MIN_SEAT = 5;
+const SPLIT_SHIFT_MAX_SEAT = 10;
 
 export default function ReopenModal({ student, seats = [], onClose, onReopened }) {
-  const { library, activeBranchId } = useAuth();
+  const { user, library, activeBranchId } = useAuth();
+  const isOwner = user?.role === 'owner';
   const toast = useToast();
   const labels = spaceLabels(library?.business_type);
   const hasNonRes = Boolean(library?.features?.reserve_non_reserve);
@@ -41,12 +44,11 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
   const availableSeats = useMemo(() => seats.filter((s) => !s.is_fully_occupied), [seats]);
   const firstSeat = availableSeats[0] || seats[0] || null;
 
-  const [admissionMode, setAdmissionMode] = useState('paid'); // 'paid' | 'pending'
+  const [admissionMode, setAdmissionMode] = useState(isOwner ? 'paid' : 'pending');
   const [pendingDays, setPendingDays] = useState('3');
   const [seatType, setSeatType] = useState(
     hasNonRes && student.seat_type === 'non_reserved' ? 'non_reserved' : 'reserved'
   );
-  const [seatId, setSeatId] = useState(firstSeat ? String(firstSeat._id) : '');
   const [physicalSeatNumber, setPhysicalSeatNumber] = useState(
     student.seat_number ? String(student.seat_number) : firstSeat ? String(firstSeat.seat_number) : ''
   );
@@ -66,25 +68,47 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
   const [expiryDate, setExpiryDate] = useState(addMonthsInput(todayInput(), 1));
   const [busy, setBusy] = useState(false);
 
-  const selectedSeatObj = useMemo(
-    () => seats.find((s) => String(s._id) === String(seatId)) || null,
-    [seats, seatId]
-  );
+  const physicalSeatNum = Number(physicalSeatNumber) || 0;
+  const canSplitShift =
+    seatType === 'reserved' &&
+    physicalSeatNum >= SPLIT_SHIFT_MIN_SEAT &&
+    physicalSeatNum <= SPLIT_SHIFT_MAX_SEAT;
+
+  useEffect(() => {
+    if (!canSplitShift && useSplitShift) {
+      setUseSplitShift(false);
+    }
+  }, [canSplitShift, useSplitShift]);
+
+  const effectiveDuration = useSplitShift
+    ? shiftBlocks.reduce((s, b) => s + (Number(b.duration_hours) || 0), 0)
+    : Number(durationHours);
+
+  // Auto-pick internal Quota Slot silently
+  const resolvedSeatObj = useMemo(() => {
+    if (seatType !== 'reserved') return null;
+    const exact = availableSeats.find(
+      (s) => Number(s.seat_number) === physicalSeatNum && Number(s.free_hours || 0) >= effectiveDuration
+    );
+    if (exact) return exact;
+    return (
+      availableSeats.find((s) => Number(s.free_hours || 0) >= effectiveDuration) ||
+      availableSeats[0] ||
+      seats[0] ||
+      null
+    );
+  }, [seatType, availableSeats, seats, physicalSeatNum, effectiveDuration]);
 
   const starts = useMemo(() => {
-    if (seatType !== 'reserved' || !selectedSeatObj) return [0];
-    return freeStarts(selectedSeatObj.hours || Array(24).fill(null), Number(durationHours));
-  }, [seatType, selectedSeatObj, durationHours]);
+    if (seatType !== 'reserved' || !resolvedSeatObj) return [0];
+    return freeStarts(resolvedSeatObj.hours || Array(24).fill(null), Number(durationHours));
+  }, [seatType, resolvedSeatObj, durationHours]);
 
   useEffect(() => {
     if (seatType === 'reserved' && starts.length > 0 && !starts.includes(Number(startHour))) {
       setStartHour(starts[0]);
     }
   }, [starts, seatType, startHour]);
-
-  const effectiveDuration = useSplitShift
-    ? shiftBlocks.reduce((s, b) => s + (Number(b.duration_hours) || 0), 0)
-    : Number(durationHours);
 
   const getPlanFee = (hrs, isNonRes) => {
     const p = plans.find((x) => Number(x.hours) === Number(hrs));
@@ -120,11 +144,7 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
     setFeeAmount(String(selectedOffer ? selectedOffer.finalPrice : baseTotal));
   }, [baseTotal, selectedOffer?.idx, selectedOffer?.finalPrice]);
 
-  const handleSeatChange = (nextId) => {
-    setSeatId(nextId);
-    const found = seats.find((s) => String(s._id) === String(nextId));
-    if (found) setPhysicalSeatNumber(String(found.seat_number));
-  };
+  const finalMode = isOwner ? admissionMode : 'pending';
 
   const selectMonths = (m) => {
     const val = m === '' ? '' : Math.max(1, Math.min(24, Number(m)));
@@ -134,8 +154,11 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
 
   const submit = async (e) => {
     e.preventDefault();
-    if (seatType === 'reserved' && !seatId) {
-      return toast.err(`Please select an available ${labels.unit.toLowerCase()}.`);
+    if (seatType === 'reserved' && !resolvedSeatObj?._id) {
+      return toast.err(`No available ${labels.unit.toLowerCase()} capacity left.`);
+    }
+    if (seatType === 'reserved' && !physicalSeatNumber) {
+      return toast.err('Please enter a Seat Number.');
     }
     setBusy(true);
     try {
@@ -146,7 +169,7 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
         body: {
           branch_id: activeBranchId,
           seat_type: seatType,
-          seat_id: seatType === 'reserved' ? seatId : null,
+          seat_id: seatType === 'reserved' ? resolvedSeatObj._id : null,
           physical_seat_number:
             seatType === 'reserved' && physicalSeatNumber ? Number(physicalSeatNumber) : undefined,
           start_hour: useSplitShift
@@ -161,14 +184,14 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
           offer_label: selectedOffer?.offer?.label || '',
           discount_amount: discountAmount,
           payment_mode: paymentMode,
-          admission_mode: admissionMode,
-          pending_days: admissionMode === 'pending' ? Math.max(0, Number(pendingDays) || 0) : 0,
+          admission_mode: finalMode,
+          pending_days: finalMode === 'pending' ? Math.max(0, Number(pendingDays) || 0) : 0,
           join_date: joinDate,
           expiry_date: expiryDate,
         },
       });
       toast.ok(
-        admissionMode === 'pending'
+        finalMode === 'pending'
           ? `${student.name} reopened as Pending Approval.`
           : res.receipt_sent
           ? `${student.name} reopened & WhatsApp receipt sent.`
@@ -212,27 +235,33 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
         </div>
 
         <form onSubmit={submit} className="flex-1 space-y-3.5 overflow-y-auto p-5 text-xs">
-          {/* Paid vs Pending Reopen */}
-          <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
-            <button
-              type="button"
-              onClick={() => setAdmissionMode('paid')}
-              className={`rounded-md py-1.5 font-medium transition ${
-                admissionMode === 'paid' ? 'bg-indigo-600 text-white' : 'text-slate-600'
-              }`}
-            >
-              Paid Reopen
-            </button>
-            <button
-              type="button"
-              onClick={() => setAdmissionMode('pending')}
-              className={`rounded-md py-1.5 font-medium transition ${
-                admissionMode === 'pending' ? 'bg-amber-600 text-white' : 'text-slate-600'
-              }`}
-            >
-              Pending Reopen
-            </button>
-          </div>
+          {/* Paid vs Pending Reopen (Owner Only; Staff always Pending) */}
+          {isOwner ? (
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+              <button
+                type="button"
+                onClick={() => setAdmissionMode('paid')}
+                className={`rounded-md py-1.5 font-medium transition ${
+                  admissionMode === 'paid' ? 'bg-indigo-600 text-white' : 'text-slate-600'
+                }`}
+              >
+                Paid Reopen
+              </button>
+              <button
+                type="button"
+                onClick={() => setAdmissionMode('pending')}
+                className={`rounded-md py-1.5 font-medium transition ${
+                  admissionMode === 'pending' ? 'bg-amber-600 text-white' : 'text-slate-600'
+                }`}
+              >
+                Pending Reopen
+              </button>
+            </div>
+          ) : (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800">
+              Staff Reopen: Student will go to <strong>Pending</strong> for Owner approval.
+            </div>
+          )}
 
           {/* Reserved / Non-Reserved */}
           {hasNonRes && (
@@ -258,54 +287,39 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
             </div>
           )}
 
-          {/* Quota Slot + Physical Seat Number */}
+          {/* Seat Number ONLY */}
           {seatType === 'reserved' && (
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className={labelCls}>Quota Slot</label>
-                <select
-                  className={inputCls}
-                  value={seatId}
-                  onChange={(e) => handleSeatChange(e.target.value)}
-                  required
-                >
-                  {availableSeats.map((s) => (
-                    <option key={s._id} value={s._id}>
-                      Slot #{s.seat_number} ({s.free_hours}h free)
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className={labelCls}>Physical Seat Number *</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={9999}
-                  required
-                  className={`${inputCls} font-semibold`}
-                  value={physicalSeatNumber}
-                  onChange={(e) => setPhysicalSeatNumber(e.target.value)}
-                />
-              </div>
+            <div>
+              <label className={labelCls}>Seat Number *</label>
+              <input
+                type="number"
+                min={1}
+                max={9999}
+                required
+                className={`${inputCls} font-semibold`}
+                value={physicalSeatNumber}
+                onChange={(e) => setPhysicalSeatNumber(e.target.value)}
+              />
             </div>
           )}
 
-          {/* Shift Timing */}
+          {/* Shift Timing + Split Shift (ONLY for Seat 5 to 10) */}
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
             <div className="flex items-center justify-between">
               <span className="font-semibold text-slate-700">Shift Timing</span>
-              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-700">
-                <input
-                  type="checkbox"
-                  checked={useSplitShift}
-                  onChange={(e) => setUseSplitShift(e.target.checked)}
-                />
-                Split Shift
-              </label>
+              {canSplitShift && (
+                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={useSplitShift}
+                    onChange={(e) => setUseSplitShift(e.target.checked)}
+                  />
+                  Split Shift
+                </label>
+              )}
             </div>
 
-            {useSplitShift ? (
+            {useSplitShift && canSplitShift ? (
               <ShiftBlocksEditor blocks={shiftBlocks} onChange={setShiftBlocks} />
             ) : (
               <div className="grid grid-cols-2 gap-2">
@@ -395,7 +409,7 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
                 required
               />
             </div>
-            {admissionMode === 'paid' ? (
+            {finalMode === 'paid' ? (
               <div>
                 <label className={labelCls}>Payment Mode</label>
                 <select
@@ -455,7 +469,7 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
             className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
           >
             {busy ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}
-            {admissionMode === 'pending' ? 'Confirm Pending Reopen' : `Confirm Reopen · ${fmtINR(feeAmount)}`}
+            {finalMode === 'pending' ? 'Confirm Pending Reopen' : `Confirm Reopen · ${fmtINR(feeAmount)}`}
           </button>
         </form>
       </div>

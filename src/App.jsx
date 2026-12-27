@@ -6,16 +6,10 @@ import { ToastProvider } from './components/Toast.jsx';
 
 const Login = lazy(() => import('./pages/Login.jsx'));
 const ExcelSheet = lazy(() => import('./pages/ExcelSheet.jsx'));
-const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
-const Students = lazy(() => import('./pages/Students.jsx'));
-const Payments = lazy(() => import('./pages/Payments.jsx'));
-const Enquiries = lazy(() => import('./pages/Enquiries.jsx'));
-const StaffManagement = lazy(() => import('./pages/StaffManagement.jsx'));
-const Settings = lazy(() => import('./pages/Settings.jsx'));
 
 const Loader = () => (
-  <div className="flex min-h-screen items-center justify-center bg-[#F8FAFC]">
-    <Loader2 className="animate-spin text-slate-600" size={26} />
+  <div className="flex min-h-screen items-center justify-center bg-[#F3F4F6]">
+    <Loader2 className="animate-spin text-[#107C41]" size={26} />
   </div>
 );
 
@@ -38,54 +32,6 @@ export default function App() {
                 element={
                   <TenantGuard>
                     <ExcelSheet />
-                  </TenantGuard>
-                }
-              />
-              <Route
-                path="/map"
-                element={
-                  <TenantGuard>
-                    <Dashboard />
-                  </TenantGuard>
-                }
-              />
-              <Route
-                path="/vacated"
-                element={
-                  <TenantGuard>
-                    <Students />
-                  </TenantGuard>
-                }
-              />
-              <Route
-                path="/payments"
-                element={
-                  <TenantGuard>
-                    <Payments />
-                  </TenantGuard>
-                }
-              />
-              <Route
-                path="/enquiries"
-                element={
-                  <TenantGuard>
-                    <Enquiries />
-                  </TenantGuard>
-                }
-              />
-              <Route
-                path="/staff"
-                element={
-                  <TenantGuard>
-                    <StaffManagement />
-                  </TenantGuard>
-                }
-              />
-              <Route
-                path="/settings"
-                element={
-                  <TenantGuard>
-                    <Settings />
                   </TenantGuard>
                 }
               />

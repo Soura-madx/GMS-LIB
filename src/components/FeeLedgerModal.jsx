@@ -1,0 +1,326 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { X, Loader2, IndianRupee, RefreshCw, CheckCircle2, Calendar } from 'lucide-react';
+import { api } from '../api.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import { useToast } from './Toast.jsx';
+import { applyOffer, calculateLateFine, fmtDate, fmtINR } from '../utils.js';
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_PRESETS = [1, 2, 3, 6, 12];
+
+export default function FeeLedgerModal({ student, onClose, onRenewed }) {
+  const { library, can } = useAuth();
+  const toast = useToast();
+
+  const currentYear = new Date().getFullYear();
+  const [year, setYear] = useState(currentYear);
+  const [payments, setPayments] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  // Renew state
+  const [showRenew, setShowRenew] = useState(false);
+  const [months, setMonths] = useState(1);
+  const [offerIdx, setOfferIdx] = useState('');
+  const [amount, setAmount] = useState(String(student.fee_amount || 0));
+  const [lateFee, setLateFee] = useState(() => String(calculateLateFine(student, library)));
+  const [mode, setMode] = useState('Cash');
+  const [busy, setBusy] = useState(false);
+
+  const loadHistory = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await api(`/students/${student._id}/details`);
+      setPayments(res.payments || []);
+    } catch (err) {
+      toast.err(err.message || 'Could not load payment ledger');
+    } finally {
+      setLoading(false);
+    }
+  }, [student._id]);
+
+  useEffect(() => {
+    loadHistory();
+  }, [loadHistory]);
+
+  // Map 12 months for selected year
+  const monthGrid = useMemo(() => {
+    return MONTHS.map((label, mIdx) => {
+      const matched = payments.filter((p) => {
+        const dt = new Date(p.paid_at || p.createdAt);
+        return !Number.isNaN(dt.getTime()) && dt.getFullYear() === year && dt.getMonth() === mIdx;
+      });
+      const total = matched.reduce((sum, p) => sum + Number(p.amount || 0), 0);
+      return { label, mIdx, payments: matched, total };
+    });
+  }, [payments, year]);
+
+  const yearTotal = useMemo(() => monthGrid.reduce((s, m) => s + m.total, 0), [monthGrid]);
+
+  const safeMonths = Math.max(1, Number(months) || 1);
+  const baseTotal = Number(student.fee_amount || 0) * safeMonths;
+  const offers = library?.offers || [];
+
+  const evaluatedOffers = useMemo(
+    () =>
+      offers.map((o, idx) => {
+        const minM = Number(o.min_months || 1);
+        const slotHrs = Number(o.hours || 0);
+        let reason = '';
+        if (o.new_only) reason = 'New admissions only';
+        else if (slotHrs > 0 && slotHrs !== Number(student.duration_hours || 12)) reason = `Only ${slotHrs}h`;
+        else if (safeMonths < minM) reason = `Min ${minM} mo`;
+        const calc = applyOffer(baseTotal, o);
+        return { idx, offer: o, eligible: !reason, reason, finalPrice: calc.total };
+      }),
+    [offers, student.duration_hours, safeMonths, baseTotal]
+  );
+
+  const selectedOffer =
+    offerIdx !== ''
+      ? evaluatedOffers.find((e) => String(e.idx) === String(offerIdx) && e.eligible) || null
+      : null;
+
+  useEffect(() => {
+    setAmount(String(selectedOffer ? selectedOffer.finalPrice : baseTotal));
+  }, [baseTotal, selectedOffer?.idx, selectedOffer?.finalPrice]);
+
+  const handleRenew = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const feeNum = Math.max(0, Number(amount) || 0);
+      const lateNum = Math.max(0, Number(lateFee) || 0);
+      const discountAmount = Math.max(0, baseTotal - feeNum);
+      const res = await api(`/students/${student._id}/renew`, {
+        method: 'POST',
+        body: {
+          months: safeMonths,
+          amount: feeNum,
+          late_fee: lateNum,
+          payment_mode: mode,
+          offer_label: selectedOffer?.offer?.label || '',
+          discount_amount: discountAmount,
+        },
+      });
+      toast.ok(res.receipt_sent ? 'Renewed & WhatsApp receipt sent!' : 'Fee renewed successfully!');
+      setShowRenew(false);
+      await loadHistory();
+      onRenewed();
+    } catch (err) {
+      toast.err(err.message || 'Renewal failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const canRenew = student.status === 'active' && can('can_renew_fee');
+  const yearOptions = [currentYear - 1, currentYear, currentYear + 1];
+
+  return createPortal(
+    <div
+      data-modal-open="true"
+      className="fixed inset-0 z-[10002] flex items-center justify-center bg-slate-950/45 p-3 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-[#107C41] px-5 py-3.5 text-white">
+          <div>
+            <h3 className="text-sm font-semibold">{student.name}</h3>
+            <p className="text-[11px] text-emerald-100">
+              {student.seat_type === 'non_reserved' ? 'Non-Reserved' : `Seat #${student.seat_number}`} ·
+              Monthly Fee: {fmtINR(student.fee_amount)} · Valid Till: {fmtDate(student.expiry_date)}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <select
+              value={year}
+              onChange={(e) => setYear(Number(e.target.value))}
+              className="h-8 rounded border border-white/30 bg-white/15 px-2 text-xs font-semibold text-white outline-none"
+            >
+              {yearOptions.map((y) => (
+                <option key={y} value={y} className="text-slate-900">
+                  {y}
+                </option>
+              ))}
+            </select>
+            <button type="button" onClick={onClose} className="rounded p-1 hover:bg-white/15">
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+          {/* 12 Months Column Grid */}
+          <div>
+            <div className="mb-2 flex items-center justify-between">
+              <span className="flex items-center gap-1.5 font-semibold text-slate-700">
+                <Calendar size={13} /> {year} Monthly Fee Sheet (12 Months)
+              </span>
+              <span className="font-semibold text-emerald-700 tabular-nums">
+                {year} Total: {fmtINR(yearTotal)}
+              </span>
+            </div>
+
+            {loading ? (
+              <div className="flex justify-center py-10">
+                <Loader2 size={20} className="animate-spin text-[#107C41]" />
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-6">
+                {monthGrid.map((m) => {
+                  const paid = m.total > 0;
+                  const latest = m.payments[0];
+                  return (
+                    <div
+                      key={m.label}
+                      className={`rounded-lg border p-2.5 text-center transition ${
+                        paid
+                          ? 'border-emerald-300 bg-emerald-50/70'
+                          : 'border-slate-200 bg-slate-50/60'
+                      }`}
+                    >
+                      <p className="text-[11px] font-bold uppercase text-slate-600">{m.label}</p>
+                      {paid ? (
+                        <div className="mt-1 space-y-0.5">
+                          <p className="flex items-center justify-center gap-0.5 text-xs font-bold text-emerald-700 tabular-nums">
+                            <CheckCircle2 size={11} /> {fmtINR(m.total)}
+                          </p>
+                          <p className="text-[10px] text-slate-500">{latest?.payment_mode}</p>
+                          <p className="text-[9px] text-slate-400 tabular-nums">
+                            {fmtDate(latest?.paid_at)}
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="mt-2 text-[10px] text-slate-400">—</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Renew Section */}
+          {canRenew && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              {!showRenew ? (
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="font-semibold text-slate-800">Renew Membership</p>
+                    <p className="text-[11px] text-slate-500">
+                      Collect fee and extend expiry date
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowRenew(true)}
+                    className="flex items-center gap-1.5 rounded-lg bg-[#107C41] px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                  >
+                    <RefreshCw size={13} /> Renew Now
+                  </button>
+                </div>
+              ) : (
+                <form onSubmit={handleRenew} className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-900">Collect Renewal Fee</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowRenew(false)}
+                      className="text-[11px] text-slate-500 hover:text-slate-800"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {MONTH_PRESETS.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setMonths(m)}
+                        className={`rounded border px-2.5 py-1 font-medium ${
+                          safeMonths === m
+                            ? 'border-slate-900 bg-slate-900 text-white'
+                            : 'border-slate-300 bg-white text-slate-700'
+                        }`}
+                      >
+                        {m} mo
+                      </button>
+                    ))}
+                  </div>
+
+                  {evaluatedOffers.length > 0 && (
+                    <select
+                      value={offerIdx}
+                      onChange={(e) => setOfferIdx(e.target.value)}
+                      className="h-9 w-full rounded border border-slate-300 bg-white px-2.5"
+                    >
+                      <option value="">No offer ({fmtINR(baseTotal)})</option>
+                      {evaluatedOffers.map(({ idx, offer, eligible, reason, finalPrice }) => (
+                        <option key={idx} value={String(idx)} disabled={!eligible}>
+                          {offer.label} — {eligible ? fmtINR(finalPrice) : reason}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500">Fee (₹)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        required
+                        value={amount}
+                        onChange={(e) => setAmount(e.target.value)}
+                        className="h-9 w-full rounded border border-slate-300 bg-white px-2 font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500">Late Fine (₹)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={lateFee}
+                        onChange={(e) => setLateFee(e.target.value)}
+                        className="h-9 w-full rounded border border-slate-300 bg-white px-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500">Mode</label>
+                      <select
+                        value={mode}
+                        onChange={(e) => setMode(e.target.value)}
+                        className="h-9 w-full rounded border border-slate-300 bg-white px-2"
+                      >
+                        <option value="Cash">Cash</option>
+                        <option value="UPI">UPI</option>
+                        <option value="Bank">Bank</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#107C41] font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                  >
+                    {busy ? <Loader2 size={14} className="animate-spin" /> : <IndianRupee size={14} />}
+                    Confirm Renew · {fmtINR((Number(amount) || 0) + (Number(lateFee) || 0))}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>,
+    document.body
+  );
+}

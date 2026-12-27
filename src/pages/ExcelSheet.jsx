@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Link } from 'react-router-dom';
 import {
   Search,
   RefreshCw,
@@ -8,8 +7,6 @@ import {
   UserPlus,
   MessageCircle,
   Edit3,
-  IndianRupee,
-  History,
   Check,
   X,
   Download,
@@ -18,229 +15,76 @@ import {
   LogOut,
   RotateCcw,
   Settings as SettingsIcon,
-  LayoutGrid,
-  Users,
-  QrCode,
-  SplitSquareVertical,
   CheckCircle2,
   ClipboardList,
+  Pin,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from '../components/Toast.jsx';
-import SeatModal from '../components/SeatModal.jsx';
-import StudentDetailModal from '../components/StudentDetailModal.jsx';
-import ReopenStudentModal from '../components/ReopenStudentModal.jsx';
-import ShiftBlocksEditor from '../components/ShiftBlocksEditor.jsx';
+import AdmissionModal from '../components/AdmissionModal.jsx';
+import ReopenModal from '../components/ReopenModal.jsx';
+import ShiftTimingModal from '../components/ShiftTimingModal.jsx';
+import FeeLedgerModal from '../components/FeeLedgerModal.jsx';
+import ApproveModal from '../components/ApproveModal.jsx';
+import EnquiriesDrawer from '../components/EnquiriesDrawer.jsx';
+import SettingsSidebar from '../components/SettingsSidebar.jsx';
 import { fmtDate, fmtINR, spaceLabels, waStatusLink } from '../utils.js';
 import {
   extractCourseName,
-  stripCourseFromNotes,
-  getShiftBlocks,
+  extractAadharNumber,
   getShiftTimingText,
   getShiftHoursText,
   getNameNumberColorClass,
 } from '../utils/studentFormat.js';
 
-function daysBadge(st) {
-  if (!st || st.status === 'vacated' || st.status === 'pending') return null;
-  const d = Number(st.days_left);
-  if (!Number.isFinite(d)) return null;
-  if (d < 0) return { label: `${Math.abs(d)}d overdue`, cls: 'text-rose-700 bg-rose-50 border-rose-200' };
-  if (d === 0) return { label: 'Due today', cls: 'text-rose-700 bg-rose-50 border-rose-200' };
-  if (d <= 5) return { label: `${d}d left`, cls: 'text-amber-700 bg-amber-50 border-amber-200' };
-  return { label: `${d}d left`, cls: 'text-emerald-700 bg-emerald-50 border-emerald-200' };
-}
-
-function ApprovePaymentModal({ student, onClose, onApproved }) {
-  const toast = useToast();
-  const [months, setMonths] = useState(String(student.plan_months || 1));
-  const [amount, setAmount] = useState(String(student.fee_amount || 0));
-  const [mode, setMode] = useState('Cash');
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      await api(`/students/${student._id}/approve-payment`, {
-        method: 'POST',
-        body: {
-          plan_months: Math.max(1, Number(months) || 1),
-          amount: Math.max(0, Number(amount) || 0),
-          payment_mode: mode,
-        },
-      });
-      toast.ok(`${student.name} approved & activated!`);
-      onApproved();
-      onClose();
-    } catch (err) {
-      toast.err(err.message || 'Approval failed');
-    } finally {
-      setBusy(false);
-    }
-  };
+function BulkConfirmModal({ busy, onCancel, onConfirm, dueCount }) {
+  const [force, setForce] = useState(false);
 
   return createPortal(
     <div
       data-modal-open="true"
       className="fixed inset-0 z-[10002] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]"
-      onClick={onClose}
+      onClick={onCancel}
     >
       <div
-        className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-5 shadow-2xl"
+        className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-3 flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">Approve Pending Student</h3>
-            <p className="text-[11px] text-slate-500">
-              {student.name} · {student.phone}
-            </p>
-          </div>
-          <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-900">Send Bulk WhatsApp Reminders?</h3>
+          <button type="button" onClick={onCancel} className="rounded p-1 text-slate-400 hover:bg-slate-100">
             <X size={16} />
           </button>
         </div>
-
-        <form onSubmit={submit} className="space-y-3 text-xs">
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-500">Amount Received (₹)</label>
-              <input
-                type="number"
-                min={0}
-                required
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                className="h-9 w-full rounded border border-slate-300 px-2.5 font-semibold outline-none focus:border-[#107C41]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-500">Plan Months</label>
-              <input
-                type="number"
-                min={1}
-                max={24}
-                required
-                value={months}
-                onChange={(e) => setMonths(e.target.value)}
-                className="h-9 w-full rounded border border-slate-300 px-2.5 outline-none focus:border-[#107C41]"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-500">Payment Mode</label>
-            <select
-              value={mode}
-              onChange={(e) => setMode(e.target.value)}
-              className="h-9 w-full rounded border border-slate-300 bg-white px-2.5 outline-none focus:border-[#107C41]"
-            >
-              <option value="Cash">Cash</option>
-              <option value="UPI">UPI</option>
-              <option value="Bank">Bank</option>
-            </select>
-          </div>
-
-          <div className="flex gap-2 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 rounded border border-slate-300 bg-white py-2 font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={busy}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded bg-emerald-600 py-2 font-medium text-white hover:bg-emerald-700 disabled:opacity-60"
-            >
-              {busy ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
-              Approve Now
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>,
-    document.body
-  );
-}
-
-function SplitShiftModal({ student, onClose, onSaved }) {
-  const toast = useToast();
-  const [blocks, setBlocks] = useState(() => getShiftBlocks(student));
-  const [busy, setBusy] = useState(false);
-
-  const totalHours = blocks.reduce((sum, b) => sum + (Number(b.duration_hours) || 0), 0);
-
-  const save = async (e) => {
-    e.preventDefault();
-    if (!blocks.length) return toast.err('Add at least one shift block');
-    setBusy(true);
-    try {
-      const first = blocks[0];
-      await api(`/students/${student._id}`, {
-        method: 'PUT',
-        body: {
-          start_hour: Number(first.start_hour || 0),
-          duration_hours: totalHours || Number(first.duration_hours || 12),
-          shift_blocks: blocks,
-        },
-      });
-      toast.ok(`Shift updated for ${student.name}`);
-      onSaved();
-      onClose();
-    } catch (err) {
-      toast.err(err.message || 'Could not update split shift');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return createPortal(
-    <div
-      data-modal-open="true"
-      className="fixed inset-0 z-[10002] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-[2px]"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-5 shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-3 flex items-center justify-between">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">Change / Split Shift</h3>
-            <p className="text-[11px] text-slate-500">
-              {student.name} · {student.seat_type === 'non_reserved' ? 'Non-Reserved' : `Seat #${student.seat_number}`}
-            </p>
-          </div>
-          <button type="button" onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100">
-            <X size={16} />
+        <p className="mt-1.5 text-xs text-slate-500">
+          Polite renewal reminders will be sent sequentially to eligible expiring/expired students
+          {dueCount > 0 ? ` (${dueCount} currently due/expiring).` : '.'}
+        </p>
+        <label className="mt-3 flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-xs text-slate-700">
+          <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
+          <span>Include students already reminded today (force)</span>
+        </label>
+        <div className="mt-4 flex gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={busy}
+            className="flex-1 rounded-lg border border-slate-300 bg-white py-2 text-xs font-medium text-slate-700"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => onConfirm(force)}
+            disabled={busy}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#107C41] py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+          >
+            {busy ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+            Send Now
           </button>
         </div>
-
-        <form onSubmit={save} className="space-y-3">
-          <ShiftBlocksEditor blocks={blocks} onChange={setBlocks} />
-
-          <div className="flex gap-2 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="flex-1 rounded border border-slate-300 bg-white py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={busy}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded bg-[#107C41] py-2 text-xs font-medium text-white hover:bg-emerald-800 disabled:opacity-60"
-            >
-              {busy && <Loader2 size={13} className="animate-spin" />}
-              Save Shift ({totalHours}h)
-            </button>
-          </div>
-        </form>
       </div>
     </div>,
     document.body
@@ -251,38 +95,67 @@ export default function ExcelSheet() {
   const { user, library, branches, activeBranchId, selectBranch, logout, can } = useAuth();
   const toast = useToast();
   const labels = spaceLabels(library?.business_type);
+  const hasNonRes = Boolean(library?.features?.reserve_non_reserve);
+  const waEnabled = Boolean(
+    library?.features?.whatsapp_automation || library?.features?.whatsapp_bulk_only
+  );
 
   const [data, setData] = useState(null);
   const [pendingList, setPendingList] = useState([]);
   const [vacatedList, setVacatedList] = useState([]);
-  const [waStatus, setWaStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('all'); // all | active | expiring | expired | demo | free | pending | vacated
+  const [filter, setFilter] = useState('all'); // all | active | expiring | expired | demo | pending | reserved | non_reserved | free | vacated
+
+  // WhatsApp-style Pin on Reserved Seats (persisted per branch)
+  const pinStorageKey = `rf_pinned_seats_${activeBranchId || 'default'}`;
+  const [pinnedIds, setPinnedIds] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(pinStorageKey) || '[]');
+      return Array.isArray(saved) ? saved : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(pinStorageKey) || '[]');
+      setPinnedIds(Array.isArray(saved) ? saved : []);
+    } catch {
+      setPinnedIds([]);
+    }
+  }, [pinStorageKey]);
+
+  const togglePin = (rowKey) => {
+    setPinnedIds((prev) => {
+      const exists = prev.includes(rowKey);
+      const next = exists ? prev.filter((k) => k !== rowKey) : [rowKey, ...prev];
+      localStorage.setItem(pinStorageKey, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  // Modals / Drawers (NO StudentDetailModal!)
+  const [admissionSeat, setAdmissionSeat] = useState(null);
+  const [showAdmission, setShowAdmission] = useState(false);
+  const [reopenStudent, setReopenStudent] = useState(null);
+  const [shiftStudent, setShiftStudent] = useState(null);
+  const [feeStudent, setFeeStudent] = useState(null);
+  const [approveStudent, setApproveStudent] = useState(null);
+  const [showEnquiries, setShowEnquiries] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showBulkConfirm, setShowBulkConfirm] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
 
-  // Modals
-  const [selectedSeat, setSelectedSeat] = useState(null);
-  const [showNonResModal, setShowNonResModal] = useState(false);
-  const [detailId, setDetailId] = useState(null);
-  const [shiftStudent, setShiftStudent] = useState(null);
-  const [approveStudent, setApproveStudent] = useState(null);
-  const [reopenDetail, setReopenDetail] = useState(null);
-
-  // Inline phone edit
+  // Inline Phone Edit
   const [editingPhoneId, setEditingPhoneId] = useState(null);
   const [phoneDraft, setPhoneDraft] = useState('');
   const [savingPhone, setSavingPhone] = useState(false);
 
-  // Hover states
-  const [hoveredFeeId, setHoveredFeeId] = useState(null);
-  const [hoveredShiftId, setHoveredShiftId] = useState(null);
-  const [hoveredPhoneId, setHoveredPhoneId] = useState(null);
-
-  const waEnabled = Boolean(
-    library?.features?.whatsapp_automation || library?.features?.whatsapp_bulk_only
-  );
+  // Vacate confirm inline
+  const [vacatingId, setVacatingId] = useState(null);
 
   const load = useCallback(
     async (silent = false) => {
@@ -312,13 +185,6 @@ export default function ExcelSheet() {
     load(false);
   }, [load]);
 
-  useEffect(() => {
-    if (!waEnabled) return;
-    api('/whatsapp/status')
-      .then((res) => setWaStatus(res))
-      .catch(() => {});
-  }, [waEnabled]);
-
   const activeRows = useMemo(() => {
     const out = [];
     const seats = data?.seats || [];
@@ -331,6 +197,7 @@ export default function ExcelSheet() {
           seat,
           student: null,
           isSeatEmpty: true,
+          isReserved: true,
           seatNumber: seat.seat_number,
           statusKey: 'free',
         });
@@ -345,10 +212,15 @@ export default function ExcelSheet() {
           out.push({
             rowKey: `st-${st._id}`,
             seat,
-            student: { ...st, seat_number: st.seat_number ?? seat.seat_number, seat_type: st.seat_type || 'reserved' },
+            student: {
+              ...st,
+              seat_number: st.seat_number ?? seat.seat_number,
+              seat_type: st.seat_type || 'reserved',
+            },
             isSeatEmpty: false,
+            isReserved: true,
             isPending: st.status === 'pending',
-            seatNumber: seat.seat_number,
+            seatNumber: st.seat_number ?? seat.seat_number,
             statusKey,
           });
         });
@@ -368,6 +240,7 @@ export default function ExcelSheet() {
         seat: null,
         student: { ...st, seat_type: 'non_reserved' },
         isSeatEmpty: false,
+        isReserved: false,
         isNonReserved: true,
         isPending: st.status === 'pending',
         seatNumber: 'NR',
@@ -385,8 +258,9 @@ export default function ExcelSheet() {
         seat: null,
         student: st,
         isSeatEmpty: false,
+        isReserved: st.seat_type !== 'non_reserved',
         isPending: true,
-        seatNumber: st.seat_type === 'non_reserved' ? 'NR' : (st.seat_number || '-'),
+        seatNumber: st.seat_type === 'non_reserved' ? 'NR' : st.seat_number || '-',
         statusKey: 'pending',
       })),
     [pendingList]
@@ -399,8 +273,9 @@ export default function ExcelSheet() {
         seat: null,
         student: st,
         isSeatEmpty: false,
+        isReserved: st.seat_type !== 'non_reserved',
         isVacated: true,
-        seatNumber: st.seat_type === 'non_reserved' ? 'NR' : (st.seat_number || '-'),
+        seatNumber: st.seat_type === 'non_reserved' ? 'NR' : st.seat_number || '-',
         statusKey: 'vacated',
       })),
     [vacatedList]
@@ -413,11 +288,15 @@ export default function ExcelSheet() {
       expiring: 0,
       expired: 0,
       demo: 0,
-      free: 0,
       pending: pendingRows.length,
+      reserved: 0,
+      non_reserved: 0,
+      free: 0,
       vacated: vacatedRows.length,
     };
     for (const r of activeRows) {
+      if (r.isReserved && !r.isSeatEmpty) c.reserved += 1;
+      if (r.isNonReserved) c.non_reserved += 1;
       if (r.statusKey !== 'pending' && c[r.statusKey] !== undefined) c[r.statusKey] += 1;
     }
     return c;
@@ -430,21 +309,39 @@ export default function ExcelSheet() {
         : filter === 'pending'
         ? pendingRows
         : activeRows;
+
     const q = search.trim().toLowerCase();
-    return source.filter((r) => {
-      if (filter !== 'all' && filter !== 'vacated' && filter !== 'pending' && r.statusKey !== filter) return false;
+    const list = source.filter((r) => {
+      if (filter === 'reserved') {
+        if (!r.isReserved || r.isSeatEmpty) return false;
+      } else if (filter === 'non_reserved') {
+        if (!r.isNonReserved) return false;
+      } else if (filter !== 'all' && filter !== 'vacated' && filter !== 'pending') {
+        if (r.statusKey !== filter) return false;
+      }
+
       if (!q) return true;
       if (String(r.seatNumber).toLowerCase().includes(q)) return true;
       if (!r.student) return false;
       const shiftTxt = getShiftTimingText(r.student).toLowerCase();
+      const courseTxt = extractCourseName(r.student.notes).toLowerCase();
+      const aadharTxt = extractAadharNumber(r.student.notes).toLowerCase();
       return (
         r.student.name?.toLowerCase().includes(q) ||
         String(r.student.phone || '').toLowerCase().includes(q) ||
         shiftTxt.includes(q) ||
-        String(r.student.notes || '').toLowerCase().includes(q)
+        courseTxt.includes(q) ||
+        aadharTxt.includes(q)
       );
     });
-  }, [activeRows, pendingRows, vacatedRows, filter, search]);
+
+    // Sort pinned reserved seats to top (WhatsApp Pin behavior)
+    return [...list].sort((a, b) => {
+      const aPin = pinnedIds.includes(a.rowKey) ? 0 : 1;
+      const bPin = pinnedIds.includes(b.rowKey) ? 0 : 1;
+      return aPin - bPin;
+    });
+  }, [activeRows, pendingRows, vacatedRows, filter, search, pinnedIds]);
 
   const savePhone = async (studentId) => {
     const clean = phoneDraft.replace(/\D/g, '');
@@ -455,36 +352,41 @@ export default function ExcelSheet() {
         method: 'PUT',
         body: { phone: clean },
       });
-      toast.ok('Phone number updated');
+      toast.ok('Phone updated');
       setEditingPhoneId(null);
       setPhoneDraft('');
       await load(true);
     } catch (e) {
-      toast.err(e.message || 'Failed to update phone');
+      toast.err(e.message || 'Could not update phone');
     } finally {
       setSavingPhone(false);
     }
   };
 
-  const handleQuickReopen = async (st) => {
+  const handleVacate = async (st) => {
+    if (!window.confirm(`Vacate ${st.name}? They will move to the Vacated list for Reopen.`)) return;
+    setVacatingId(st._id);
     try {
-      const detail = await api(`/students/${st._id}/details`);
-      setReopenDetail(detail);
-    } catch (e) {
-      toast.err(e.message || 'Could not load student history for reopen');
+      await api(`/students/${st._id}/vacate`, { method: 'POST' });
+      toast.ok(`${st.name} vacated`);
+      await load(true);
+    } catch (err) {
+      toast.err(err.message);
+    } finally {
+      setVacatingId(null);
     }
   };
 
-  const runBulkReminder = async () => {
-    if (!window.confirm('Send WhatsApp renewal reminders to all eligible expiring/expired students in this branch?')) return;
+  const executeBulk = async (force = false) => {
     setBulkBusy(true);
     try {
       const r = await api('/whatsapp/bulk-remind', {
         method: 'POST',
-        body: { branch_id: activeBranchId, force: false },
+        body: { branch_id: activeBranchId, force },
       });
+      setShowBulkConfirm(false);
       if (r.skipped) toast.warn(`Skipped: ${r.reason || 'Could not run'}`);
-      else toast.ok(`Reminders done: ${r.sent ?? 0} sent, ${r.failed ?? 0} failed`);
+      else toast.ok(`Bulk WA done: ${r.sent ?? 0} sent, ${r.failed ?? 0} failed`);
     } catch (e) {
       toast.err(e.message);
     } finally {
@@ -493,26 +395,38 @@ export default function ExcelSheet() {
   };
 
   const exportCSV = () => {
-    const header = ['Seat', 'Status', 'Student Name', 'Phone', 'Course', 'Shift Timing', 'Hours', 'Monthly Fee', 'Join Date', 'Expiry Date', 'Days Left', 'Notes'];
+    const header = [
+      'SN',
+      'Seat Number',
+      'Student Name',
+      'Phone',
+      'Course Name',
+      'Shift Timing',
+      'Shift Slot',
+      'Monthly Fee',
+      'Join Date',
+      'Expiry Date',
+      'Aadhar Number',
+    ];
     const lines = [header.join(',')];
-    for (const r of filteredRows) {
+    filteredRows.forEach((r, idx) => {
       const st = r.student;
-      const vals = [
-        r.seatNumber,
-        r.statusKey.toUpperCase(),
-        st ? `"${String(st.name || '').replace(/"/g, '""')}"` : '"VACANT"',
-        st?.phone || '',
-        st ? `"${extractCourseName(st.notes).replace(/"/g, '""')}"` : '',
-        st ? `"${getShiftTimingText(st).replace(/"/g, '""')}"` : '',
-        st ? getShiftHoursText(st) : '',
-        st ? Number(st.fee_amount || 0) : '',
-        st?.join_date ? fmtDate(st.join_date) : '',
-        st?.expiry_date ? fmtDate(st.expiry_date) : '',
-        st?.days_left ?? '',
-        st?.notes ? `"${stripCourseFromNotes(st.notes).replace(/"/g, '""')}"` : '',
-      ];
-      lines.push(vals.join(','));
-    }
+      lines.push(
+        [
+          idx + 1,
+          r.seatNumber,
+          st ? `"${String(st.name || '').replace(/"/g, '""')}"` : '"VACANT"',
+          st?.phone || '',
+          st ? `"${extractCourseName(st.notes).replace(/"/g, '""')}"` : '',
+          st ? `"${getShiftTimingText(st).replace(/"/g, '""')}"` : '',
+          st ? getShiftHoursText(st) : '',
+          st ? Number(st.fee_amount || 0) : '',
+          st?.join_date ? fmtDate(st.join_date) : '',
+          st?.expiry_date ? fmtDate(st.expiry_date) : '',
+          st ? extractAadharNumber(st.notes) : '',
+        ].join(',')
+      );
+    });
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -527,36 +441,44 @@ export default function ExcelSheet() {
     window.location.href = '/login';
   };
 
-  const waConnected = waStatus?.status === 'connected';
+  const dueCount = counts.expiring + counts.expired;
+
+  const filterButtons = [
+    { k: 'all', label: 'All', count: counts.all, activeCls: 'bg-slate-900 text-white' },
+    { k: 'active', label: 'Active', count: counts.active, activeCls: 'bg-emerald-600 text-white' },
+    { k: 'expiring', label: 'Expiring', count: counts.expiring, activeCls: 'bg-amber-500 text-white' },
+    { k: 'expired', label: 'Expired', count: counts.expired, activeCls: 'bg-rose-600 text-white' },
+    ...(library?.demo_enabled !== false || counts.demo > 0
+      ? [{ k: 'demo', label: 'Demo', count: counts.demo, activeCls: 'bg-sky-600 text-white' }]
+      : []),
+    { k: 'pending', label: 'Pending', count: counts.pending, activeCls: 'bg-orange-600 text-white' },
+    ...(hasNonRes
+      ? [
+          { k: 'reserved', label: 'Reserved', count: counts.reserved, activeCls: 'bg-teal-700 text-white' },
+          { k: 'non_reserved', label: 'Non-Reserved', count: counts.non_reserved, activeCls: 'bg-purple-700 text-white' },
+        ]
+      : []),
+    { k: 'free', label: 'Vacant', count: counts.free, activeCls: 'bg-slate-600 text-white' },
+    { k: 'vacated', label: 'Vacated', count: counts.vacated, activeCls: 'bg-indigo-600 text-white' },
+  ];
 
   return (
     <div className="flex min-h-screen flex-col bg-[#F3F4F6] text-slate-900">
-      {/* Top Compact Excel Ribbon Bar */}
+      {/* Top Single-Dashboard Excel Header (NO Navbar!) */}
       <header className="sticky top-0 z-30 border-b border-slate-300 bg-[#107C41] text-white shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded bg-white/15 text-sm font-bold tracking-tight">
-              XL
-            </div>
-            <div className="leading-tight">
-              <div className="flex items-center gap-2">
-                <h1 className="text-sm font-semibold">{library?.name || 'ReadFlix Pro'}</h1>
-                <span className="rounded bg-white/20 px-1.5 py-0.5 text-[10px] font-medium">
-                  Single-Sheet Excel
-                </span>
-              </div>
-              <p className="text-[11px] text-emerald-100">
-                {user?.name || 'Owner'} · Hover on Phone, Shift, or Fee for quick actions
-              </p>
-            </div>
-          </div>
+          {/* Left: Library Name + Branch Selection */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-sm font-bold tracking-tight sm:text-base">
+              {library?.name || 'ReadFlix Pro'}
+            </h1>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {branches.length > 1 && (
+            {branches.length > 0 && (
               <select
                 value={activeBranchId}
                 onChange={(e) => selectBranch(e.target.value)}
-                className="h-8 rounded border border-white/25 bg-white/15 px-2 text-xs font-medium text-white outline-none"
+                aria-label="Branch"
+                className="h-8 rounded border border-white/30 bg-white/15 px-2 text-xs font-medium text-white outline-none"
               >
                 {branches.map((b) => (
                   <option key={b._id} value={b._id} className="text-slate-900">
@@ -565,118 +487,82 @@ export default function ExcelSheet() {
                 ))}
               </select>
             )}
+          </div>
 
-            {/* Pinned WhatsApp Status Badge */}
-            {waEnabled && (
-              <Link
-                to="/settings"
-                title="WhatsApp Connection & QR Code"
-                className={`flex h-8 items-center gap-1.5 rounded border px-2.5 text-xs font-medium transition ${
-                  waConnected
-                    ? 'border-emerald-300/40 bg-emerald-900/40 text-emerald-100 hover:bg-emerald-900/60'
-                    : 'border-amber-300/50 bg-amber-500/25 text-amber-100 hover:bg-amber-500/40'
-                }`}
-              >
-                <QrCode size={13} />
-                <span className={`h-1.5 w-1.5 rounded-full ${waConnected ? 'bg-emerald-300' : 'bg-amber-300 animate-pulse'}`} />
-                <span className="hidden sm:inline">{waConnected ? 'WA Linked' : 'Link WA'}</span>
-              </Link>
-            )}
-
+          {/* Right: One Tap Bulk Message, Add Admission, Enquiry, Settings Icon, CSV, Refresh, Logout */}
+          <div className="flex flex-wrap items-center gap-1.5">
             {waEnabled && can('can_send_bulk_wa') && (
               <button
                 type="button"
-                onClick={runBulkReminder}
+                onClick={() => setShowBulkConfirm(true)}
                 disabled={bulkBusy}
-                className="flex h-8 items-center gap-1.5 rounded bg-white/15 px-2.5 text-xs font-medium hover:bg-white/25 disabled:opacity-60"
+                className="flex h-8 items-center gap-1.5 rounded bg-emerald-900/50 px-2.5 text-xs font-semibold hover:bg-emerald-900/75 disabled:opacity-60"
               >
                 {bulkBusy ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
-                Bulk WA
+                <span>Bulk Message</span>
+                {dueCount > 0 && (
+                  <span className="rounded-full bg-white/20 px-1.5 text-[10px]">{dueCount}</span>
+                )}
               </button>
             )}
 
-            {library?.features?.reserve_non_reserve && can('can_assign_student') && (
+            {can('can_assign_student') && (
               <button
                 type="button"
-                onClick={() => setShowNonResModal(true)}
-                className="flex h-8 items-center gap-1.5 rounded bg-white/15 px-2.5 text-xs font-medium hover:bg-white/25"
+                onClick={() => {
+                  setAdmissionSeat(null);
+                  setShowAdmission(true);
+                }}
+                className="flex h-8 items-center gap-1.5 rounded bg-white px-3 text-xs font-semibold text-[#107C41] shadow-xs hover:bg-emerald-50"
               >
                 <UserPlus size={13} />
-                + Non-Res
+                <span>Add Admission</span>
               </button>
             )}
 
             <button
               type="button"
-              onClick={exportCSV}
+              onClick={() => setShowEnquiries(true)}
               className="flex h-8 items-center gap-1.5 rounded bg-white/15 px-2.5 text-xs font-medium hover:bg-white/25"
             >
-              <Download size={13} />
-              <span className="hidden sm:inline">CSV</span>
+              <ClipboardList size={13} />
+              <span>Enquiry</span>
             </button>
 
-            <Link
-              to="/enquiries"
+            <button
+              type="button"
+              onClick={exportCSV}
               className="flex h-8 items-center gap-1 rounded bg-white/15 px-2.5 text-xs font-medium hover:bg-white/25"
-              title="Enquiries"
+              title="Export CSV"
             >
-              <ClipboardList size={13} />
-              <span className="hidden lg:inline">Enquiries</span>
-            </Link>
-
-            <Link
-              to="/payments"
-              className="flex h-8 items-center gap-1 rounded bg-white/15 px-2.5 text-xs font-medium hover:bg-white/25"
-              title="Payments Report"
-            >
-              <IndianRupee size={13} />
-              <span className="hidden lg:inline">Payments</span>
-            </Link>
-
-            <Link
-              to="/map"
-              className="flex h-8 items-center gap-1 rounded bg-white/15 px-2.5 text-xs font-medium hover:bg-white/25"
-              title="Visual Seat Map"
-            >
-              <LayoutGrid size={13} />
-              <span className="hidden lg:inline">Map</span>
-            </Link>
-
-            {user?.role === 'owner' && library?.features?.staff_enabled && (
-              <Link
-                to="/staff"
-                className="flex h-8 items-center gap-1 rounded bg-white/15 px-2.5 text-xs font-medium hover:bg-white/25"
-                title="Staff Management"
-              >
-                <Users size={13} />
-                <span className="hidden lg:inline">Staff</span>
-              </Link>
-            )}
-
-            {can('can_edit_settings') && (
-              <Link
-                to="/settings"
-                className="flex h-8 items-center gap-1 rounded bg-white/15 px-2.5 text-xs font-medium hover:bg-white/25"
-                title="Settings & WhatsApp QR"
-              >
-                <SettingsIcon size={13} />
-              </Link>
-            )}
+              <Download size={13} />
+            </button>
 
             <button
               type="button"
               onClick={() => load(true)}
               disabled={refreshing}
-              className="flex h-8 items-center gap-1 rounded bg-white/15 px-2.5 text-xs font-medium hover:bg-white/25"
-              title="Refresh sheet"
+              className="flex h-8 items-center justify-center rounded bg-white/15 px-2.5 text-xs hover:bg-white/25"
+              title="Refresh"
             >
               <RefreshCw size={13} className={refreshing ? 'animate-spin' : ''} />
             </button>
 
+            {can('can_edit_settings') && (
+              <button
+                type="button"
+                onClick={() => setShowSettings(true)}
+                className="flex h-8 items-center justify-center rounded bg-white/15 px-2.5 text-xs hover:bg-white/25"
+                title="Settings"
+              >
+                <SettingsIcon size={14} />
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleLogout}
-              className="flex h-8 items-center gap-1 rounded border border-white/25 bg-black/15 px-2.5 text-xs font-medium hover:bg-rose-600"
+              className="flex h-8 items-center justify-center rounded border border-white/25 bg-black/15 px-2.5 text-xs hover:bg-rose-600"
               title="Logout"
             >
               <LogOut size={13} />
@@ -684,33 +570,28 @@ export default function ExcelSheet() {
           </div>
         </div>
 
-        {/* Formula-style Toolbar: Filter Tabs + Instant Search */}
+        {/* All Filters + Search Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/15 bg-white px-3 py-1.5 text-slate-800">
           <div className="flex flex-wrap items-center gap-1">
-            {[
-              { k: 'all', label: 'All', count: counts.all, cls: 'bg-slate-900 text-white' },
-              { k: 'active', label: 'Active', count: counts.active, cls: 'bg-emerald-600 text-white' },
-              { k: 'expiring', label: 'Expiring', count: counts.expiring, cls: 'bg-amber-500 text-white' },
-              { k: 'expired', label: 'Expired', count: counts.expired, cls: 'bg-rose-600 text-white' },
-              { k: 'demo', label: 'Demo', count: counts.demo, cls: 'bg-sky-600 text-white' },
-              { k: 'free', label: 'Vacant', count: counts.free, cls: 'bg-slate-600 text-white' },
-              { k: 'pending', label: 'Pending Approval', count: counts.pending, cls: 'bg-orange-600 text-white' },
-              { k: 'vacated', label: 'Vacated (Reopen)', count: counts.vacated, cls: 'bg-indigo-600 text-white' },
-            ].map((tab) => {
+            {filterButtons.map((tab) => {
               const active = filter === tab.k;
               return (
                 <button
                   key={tab.k}
                   type="button"
                   onClick={() => setFilter(tab.k)}
-                  className={`flex items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium transition ${
+                  className={`flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-medium transition ${
                     active
-                      ? `${tab.cls} border-transparent`
+                      ? `${tab.activeCls} border-transparent`
                       : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
                   }`}
                 >
                   <span>{tab.label}</span>
-                  <span className={`rounded px-1 text-[10px] tabular-nums ${active ? 'bg-white/25' : 'bg-slate-200/80 text-slate-600'}`}>
+                  <span
+                    className={`rounded px-1 text-[10px] tabular-nums ${
+                      active ? 'bg-white/25' : 'bg-slate-200/80 text-slate-600'
+                    }`}
+                  >
                     {tab.count}
                   </span>
                 </button>
@@ -724,7 +605,7 @@ export default function ExcelSheet() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search seat #, name, phone, shift, notes..."
+              placeholder="Search seat, name, phone, course..."
               className="h-7 w-full rounded border border-slate-300 bg-slate-50 pl-8 pr-7 text-xs outline-none focus:border-[#107C41] focus:bg-white"
             />
             {search && (
@@ -740,7 +621,7 @@ export default function ExcelSheet() {
         </div>
       </header>
 
-      {/* Main Excel Spreadsheet Grid */}
+      {/* Main Excel Sheet Table (ONLY Clean Label Names in Headers!) */}
       <main className="flex-1 overflow-auto p-2 sm:p-3">
         <div className="overflow-x-auto rounded border border-slate-300 bg-white shadow-sm">
           {loading ? (
@@ -749,104 +630,89 @@ export default function ExcelSheet() {
               Loading sheet...
             </div>
           ) : (
-            <table className="w-full min-w-[1080px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[1160px] border-collapse text-left text-xs">
               <thead>
-                <tr className="sticky top-0 z-10 bg-slate-100 text-[11px] font-semibold uppercase tracking-wide text-slate-600">
-                  <th className="w-10 border border-slate-300 px-2 py-2 text-center">#</th>
-                  <th className="w-16 border border-slate-300 px-2 py-2 text-center">{labels.unit}</th>
-                  <th className="w-24 border border-slate-300 px-2 py-2 text-center">Status</th>
-                  <th className="min-w-[165px] border border-slate-300 px-3 py-2">Student Name</th>
-                  <th className="min-w-[165px] border border-slate-300 px-3 py-2">
-                    Phone <span className="font-normal lowercase text-slate-400">(hover: edit)</span>
-                  </th>
-                  <th className="min-w-[120px] border border-slate-300 px-3 py-2">Course / Note</th>
-                  <th className="min-w-[185px] border border-slate-300 px-3 py-2">
-                    Shift Timing <span className="font-normal lowercase text-slate-400">(hover: split/change)</span>
-                  </th>
-                  <th className="min-w-[175px] border border-slate-300 px-3 py-2">
-                    Monthly Fee <span className="font-normal lowercase text-slate-400">(hover: WA / renew / history)</span>
-                  </th>
+                <tr className="sticky top-0 z-10 bg-slate-100 text-[11px] font-semibold uppercase tracking-wide text-slate-700">
+                  <th className="w-10 border border-slate-300 px-2 py-2 text-center">S.N.</th>
+                  <th className="w-24 border border-slate-300 px-2 py-2 text-center">Seat Number</th>
+                  <th className="min-w-[160px] border border-slate-300 px-3 py-2">Student Name</th>
+                  <th className="min-w-[140px] border border-slate-300 px-3 py-2">Phone</th>
+                  <th className="min-w-[110px] border border-slate-300 px-3 py-2">Course Name</th>
+                  <th className="min-w-[155px] border border-slate-300 px-3 py-2">Shift Timing</th>
+                  <th className="w-20 border border-slate-300 px-2 py-2 text-center">Shift Slot</th>
+                  <th className="w-28 border border-slate-300 px-3 py-2 text-right">Monthly Fee</th>
                   <th className="w-24 border border-slate-300 px-2 py-2 text-center">Join Date</th>
                   <th className="w-28 border border-slate-300 px-2 py-2 text-center">Expiry Date</th>
-                  <th className="w-24 border border-slate-300 px-2 py-2 text-center">Action</th>
+                  <th className="w-32 border border-slate-300 px-2 py-2 text-center">Aadhar Number</th>
+                  <th className="w-20 border border-slate-300 px-2 py-2 text-center">WhatsApp</th>
+                  <th className="w-28 border border-slate-300 px-2 py-2 text-center">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredRows.length === 0 ? (
                   <tr>
-                    <td colSpan={11} className="border border-slate-200 py-14 text-center text-slate-400">
-                      No matching rows found.
+                    <td colSpan={13} className="border border-slate-200 py-14 text-center text-slate-400">
+                      No records found.
                     </td>
                   </tr>
                 ) : (
                   filteredRows.map((row, idx) => {
                     const st = row.student;
-                    const badgeMap = {
-                      active: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-                      expiring: 'bg-amber-100 text-amber-800 border-amber-200',
-                      expired: 'bg-rose-100 text-rose-800 border-rose-200',
-                      demo: 'bg-sky-100 text-sky-800 border-sky-200',
-                      free: 'bg-slate-100 text-slate-600 border-slate-200',
-                      pending: 'bg-orange-100 text-orange-800 border-orange-200',
-                      vacated: 'bg-indigo-100 text-indigo-800 border-indigo-200',
-                    };
-                    const dueInfo = st ? daysBadge(st) : null;
-                    const feeVal = st ? fmtINR(st.fee_amount) : '';
+                    const isPinned = pinnedIds.includes(row.rowKey);
+                    // Color code ONLY on Name (non-editable) & Phone number
+                    const namePhoneCls = st ? getNameNumberColorClass(st) : '';
                     const courseTxt = st ? extractCourseName(st.notes) : '';
-                    const plainNote = st ? stripCourseFromNotes(st.notes) : '';
+                    const aadharTxt = st ? extractAadharNumber(st.notes) : '';
                     const waUrl = st ? waStatusLink(st, library, null) : '';
-                    const nameColorCls = st && !row.isVacated ? getNameNumberColorClass(st) : '';
 
                     return (
                       <tr
                         key={row.rowKey}
-                        className={`transition-colors ${
-                          row.isSeatEmpty
-                            ? 'bg-slate-50/70 hover:bg-emerald-50/40'
+                        className={`${
+                          isPinned
+                            ? 'bg-emerald-50/35'
                             : idx % 2 === 0
-                            ? 'bg-white hover:bg-emerald-50/40'
-                            : 'bg-[#FAFBFB] hover:bg-emerald-50/40'
-                        }`}
+                            ? 'bg-white'
+                            : 'bg-[#FAFBFB]'
+                        } hover:bg-slate-50`}
                       >
+                        {/* 1. S.N. */}
                         <td className="border border-slate-300 bg-slate-100/70 px-2 py-2 text-center text-[11px] font-medium text-slate-500 tabular-nums">
                           {idx + 1}
                         </td>
 
+                        {/* 2. Seat Number (Physical) + WhatsApp-style Pin on Reserved Seats */}
                         <td className="border border-slate-300 px-2 py-2 text-center font-semibold text-slate-900 tabular-nums">
-                          {row.seatNumber}
+                          <div className="flex items-center justify-center gap-1">
+                            {row.isReserved && !row.isVacated && (
+                              <button
+                                type="button"
+                                onClick={() => togglePin(row.rowKey)}
+                                title={isPinned ? 'Unpin seat' : 'Pin reserved seat to top'}
+                                className={`rounded p-0.5 transition ${
+                                  isPinned
+                                    ? 'text-[#107C41]'
+                                    : 'text-slate-300 hover:text-slate-600'
+                                }`}
+                              >
+                                <Pin size={12} className={isPinned ? 'fill-[#107C41]' : ''} />
+                              </button>
+                            )}
+                            <span>{row.seatNumber}</span>
+                          </div>
                         </td>
 
-                        <td className="border border-slate-300 px-2 py-2 text-center">
-                          <span className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-semibold uppercase ${badgeMap[row.statusKey]}`}>
-                            {row.statusKey}
-                          </span>
-                        </td>
-
-                        <td className={`border border-slate-300 px-3 py-2 ${nameColorCls}`}>
+                        {/* 3. Student Name (Color-coded, NOT editable!) */}
+                        <td className={`border border-slate-300 px-3 py-2 ${namePhoneCls}`}>
                           {row.isSeatEmpty ? (
-                            <span className="italic text-slate-400">Vacant — ready to assign</span>
+                            <span className="italic text-slate-400">Vacant</span>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => setDetailId(st._id)}
-                              className="w-full text-left font-medium hover:underline"
-                            >
-                              {st.name}
-                              {row.isNonReserved && (
-                                <span className="ml-1.5 rounded bg-slate-800/10 px-1 py-0.5 text-[9px] font-semibold">
-                                  NR
-                                </span>
-                              )}
-                            </button>
+                            <span className="block truncate">{st.name}</span>
                           )}
                         </td>
 
-                        {/* Phone Cell */}
-                        <td
-                          className="relative border border-slate-300 px-3 py-2"
-                          onMouseEnter={() => st && setHoveredPhoneId(st._id)}
-                          onMouseLeave={() => setHoveredPhoneId(null)}
-                        >
+                        {/* 4. Phone (Color-coded + Inline Edit) */}
+                        <td className={`group border border-slate-300 px-3 py-2 ${namePhoneCls}`}>
                           {!st ? (
                             <span className="text-slate-300">—</span>
                           ) : editingPhoneId === st._id ? (
@@ -861,189 +727,179 @@ export default function ExcelSheet() {
                                   if (e.key === 'Enter') savePhone(st._id);
                                   if (e.key === 'Escape') setEditingPhoneId(null);
                                 }}
-                                className="h-6 w-24 rounded border border-[#107C41] px-1.5 text-xs outline-none"
+                                className="h-6 w-24 rounded border border-[#107C41] bg-white px-1.5 text-xs text-slate-900 outline-none"
                               />
                               <button
                                 type="button"
                                 onClick={() => savePhone(st._id)}
                                 disabled={savingPhone}
-                                className="rounded bg-[#107C41] p-1 text-white hover:bg-emerald-800"
+                                className="rounded bg-[#107C41] p-1 text-white"
                               >
                                 <Check size={11} />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => setEditingPhoneId(null)}
-                                className="rounded bg-slate-200 p-1 text-slate-700 hover:bg-slate-300"
+                                className="rounded bg-white p-1 text-slate-700"
                               >
                                 <X size={11} />
                               </button>
                             </div>
                           ) : (
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-slate-800 tabular-nums">{st.phone || '—'}</span>
-                              {hoveredPhoneId === st._id && (
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="font-mono tabular-nums">{st.phone || '—'}</span>
+                              {can('can_assign_student') && (
                                 <button
                                   type="button"
                                   onClick={() => {
                                     setEditingPhoneId(st._id);
                                     setPhoneDraft(st.phone || '');
                                   }}
-                                  className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 shadow-xs hover:border-[#107C41] hover:text-[#107C41]"
+                                  className="rounded bg-white/80 p-1 text-slate-600 opacity-0 shadow-2xs transition group-hover:opacity-100 hover:text-[#107C41]"
+                                  title="Edit phone"
                                 >
-                                  <Edit3 size={10} /> Edit
+                                  <Edit3 size={11} />
                                 </button>
                               )}
                             </div>
                           )}
                         </td>
 
-                        {/* Course / Note */}
-                        <td className="border border-slate-300 px-3 py-2 text-slate-600">
-                          {!st ? (
-                            <span className="text-slate-300">—</span>
-                          ) : courseTxt || plainNote ? (
-                            <span className="line-clamp-1" title={plainNote || courseTxt}>
-                              {courseTxt && <strong className="mr-1 text-slate-800">{courseTxt}</strong>}
-                              {plainNote}
-                            </span>
-                          ) : (
-                            <span className="text-slate-300">—</span>
-                          )}
+                        {/* 5. Course Name */}
+                        <td className="border border-slate-300 px-3 py-2 text-slate-700">
+                          {courseTxt || <span className="text-slate-300">—</span>}
                         </td>
 
-                        {/* Shift Timing */}
-                        <td
-                          className="relative border border-slate-300 px-3 py-2"
-                          onMouseEnter={() => st && !row.isVacated && setHoveredShiftId(st._id)}
-                          onMouseLeave={() => setHoveredShiftId(null)}
-                        >
+                        {/* 6. Shift Timing (Click -> ShiftTimingModal with Split Shift ONLY) */}
+                        <td className="border border-slate-300 px-3 py-2">
                           {!st ? (
                             <span className="text-slate-300">—</span>
                           ) : (
-                            <div className="flex items-center justify-between gap-1.5">
-                              <div className="min-w-0 leading-tight">
-                                <span className="block truncate font-medium text-slate-800">
-                                  {getShiftTimingText(st)}
-                                </span>
-                                <span className="text-[10px] text-slate-400">
-                                  {getShiftHoursText(st)}
-                                </span>
-                              </div>
-                              {hoveredShiftId === st._id && can('can_assign_student') && (
-                                <button
-                                  type="button"
-                                  onClick={() => setShiftStudent(st)}
-                                  className="inline-flex shrink-0 items-center gap-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 shadow-xs hover:border-blue-500 hover:text-blue-700"
-                                >
-                                  <SplitSquareVertical size={10} /> Shift
-                                </button>
-                              )}
-                            </div>
+                            <button
+                              type="button"
+                              disabled={row.isVacated || !can('can_assign_student')}
+                              onClick={() => setShiftStudent(st)}
+                              className="w-full text-left font-medium text-slate-800 hover:text-[#107C41] hover:underline disabled:cursor-default disabled:no-underline"
+                            >
+                              {getShiftTimingText(st)}
+                            </button>
                           )}
                         </td>
 
-                        {/* Monthly Fee */}
-                        <td
-                          className="relative border border-slate-300 px-3 py-2"
-                          onMouseEnter={() => st && setHoveredFeeId(st._id)}
-                          onMouseLeave={() => setHoveredFeeId(null)}
-                        >
+                        {/* 7. Shift Slot */}
+                        <td className="border border-slate-300 px-2 py-2 text-center font-medium text-slate-700 tabular-nums">
+                          {st ? getShiftHoursText(st) : <span className="text-slate-300">—</span>}
+                        </td>
+
+                        {/* 8. Monthly Fee (Click -> 12-Month Fee Ledger Modal + Year + Renew) */}
+                        <td className="border border-slate-300 px-3 py-2 text-right">
                           {!st ? (
                             <span className="text-slate-300">—</span>
                           ) : (
-                            <div className="flex items-center justify-between gap-1.5">
-                              <span className="font-semibold text-slate-900 tabular-nums">{feeVal}</span>
-
-                              {hoveredFeeId === st._id && (
-                                <div className="flex items-center gap-1 rounded border border-slate-200 bg-white p-0.5 shadow-sm">
-                                  {waUrl && (
-                                    <a
-                                      href={waUrl}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      title="Send WhatsApp Reminder"
-                                      className="inline-flex items-center gap-0.5 rounded bg-emerald-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-emerald-700"
-                                    >
-                                      <MessageCircle size={10} /> WA
-                                    </a>
-                                  )}
-                                  {!row.isVacated && !row.isPending && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setDetailId(st._id)}
-                                      title="Renew Fee"
-                                      className="inline-flex items-center gap-0.5 rounded bg-blue-600 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-blue-700"
-                                    >
-                                      <IndianRupee size={10} /> Renew
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => setDetailId(st._id)}
-                                    title="Payment History"
-                                    className="inline-flex items-center gap-0.5 rounded bg-slate-700 px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-slate-900"
-                                  >
-                                    <History size={10} />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setFeeStudent(st)}
+                              className="font-semibold text-slate-900 tabular-nums hover:text-[#107C41] hover:underline"
+                            >
+                              {fmtINR(st.fee_amount)}
+                            </button>
                           )}
                         </td>
 
+                        {/* 9. Join Date */}
                         <td className="border border-slate-300 px-2 py-2 text-center text-slate-600 tabular-nums">
                           {st ? fmtDate(st.join_date) : <span className="text-slate-300">—</span>}
                         </td>
 
+                        {/* 10. Expiry Date */}
+                        <td className="border border-slate-300 px-2 py-2 text-center text-slate-800 tabular-nums">
+                          {st ? fmtDate(st.expiry_date) : <span className="text-slate-300">—</span>}
+                        </td>
+
+                        {/* 11. Aadhar Number */}
+                        <td className="border border-slate-300 px-2 py-2 text-center font-mono text-slate-700 tabular-nums">
+                          {aadharTxt || <span className="text-slate-300">—</span>}
+                        </td>
+
+                        {/* 12. WhatsApp Button */}
                         <td className="border border-slate-300 px-2 py-2 text-center">
-                          {!st ? (
-                            <span className="text-slate-300">—</span>
+                          {st && waUrl ? (
+                            <a
+                              href={waUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center justify-center rounded bg-emerald-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <MessageCircle size={11} className="mr-1" /> WA
+                            </a>
                           ) : (
-                            <div className="flex flex-col items-center leading-tight">
-                              <span className="text-slate-800 tabular-nums">{fmtDate(st.expiry_date)}</span>
-                              {dueInfo && (
-                                <span className={`mt-0.5 rounded border px-1 py-[1px] text-[9px] font-medium ${dueInfo.cls}`}>
-                                  {dueInfo.label}
-                                </span>
-                              )}
-                            </div>
+                            <span className="text-slate-300">—</span>
                           )}
                         </td>
 
+                        {/* 13. Actions */}
                         <td className="border border-slate-300 px-2 py-2 text-center">
                           {row.isSeatEmpty ? (
-                            <button
-                              type="button"
-                              onClick={() => setSelectedSeat(row.seat)}
-                              className="inline-flex items-center gap-1 rounded bg-[#107C41] px-2 py-1 text-[10px] font-medium text-white hover:bg-emerald-800"
-                            >
-                              <Plus size={11} /> Assign
-                            </button>
-                          ) : row.isPending ? (
-                            <button
-                              type="button"
-                              onClick={() => setApproveStudent(st)}
-                              className="inline-flex items-center gap-1 rounded bg-orange-600 px-2 py-1 text-[10px] font-medium text-white hover:bg-orange-700"
-                            >
-                              <CheckCircle2 size={10} /> Approve
-                            </button>
+                            can('can_assign_student') ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAdmissionSeat(row.seat);
+                                  setShowAdmission(true);
+                                }}
+                                className="inline-flex items-center gap-1 rounded bg-[#107C41] px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-800"
+                              >
+                                <Plus size={11} /> Assign
+                              </button>
+                            ) : (
+                              <span className="text-slate-300">—</span>
+                            )
                           ) : row.isVacated ? (
+                            can('can_reopen_student') ? (
+                              <button
+                                type="button"
+                                onClick={() => setReopenStudent(st)}
+                                className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-700"
+                              >
+                                <RotateCcw size={10} /> Reopen
+                              </button>
+                            ) : (
+                              <span className="text-slate-300">—</span>
+                            )
+                          ) : row.isPending ? (
+                            <div className="flex items-center justify-center gap-1">
+                              {can('can_renew_fee') && (
+                                <button
+                                  type="button"
+                                  onClick={() => setApproveStudent(st)}
+                                  className="inline-flex items-center gap-0.5 rounded bg-orange-600 px-1.5 py-1 text-[10px] font-semibold text-white hover:bg-orange-700"
+                                >
+                                  <CheckCircle2 size={10} /> Approve
+                                </button>
+                              )}
+                              {can('can_vacate_student') && (
+                                <button
+                                  type="button"
+                                  disabled={vacatingId === st._id}
+                                  onClick={() => handleVacate(st)}
+                                  className="rounded border border-rose-200 bg-rose-50 p-1 text-rose-600 hover:bg-rose-100"
+                                  title="Vacate"
+                                >
+                                  <Trash2 size={11} />
+                                </button>
+                              )}
+                            </div>
+                          ) : can('can_vacate_student') ? (
                             <button
                               type="button"
-                              onClick={() => handleQuickReopen(st)}
-                              className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2 py-1 text-[10px] font-medium text-white hover:bg-indigo-700"
+                              disabled={vacatingId === st._id}
+                              onClick={() => handleVacate(st)}
+                              className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                             >
-                              <RotateCcw size={10} /> Reopen
+                              {vacatingId === st._id ? '...' : 'Vacate'}
                             </button>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => setDetailId(st._id)}
-                              className="rounded border border-slate-300 bg-white px-2 py-1 text-[10px] font-medium text-slate-700 hover:border-slate-500 hover:text-slate-900"
-                            >
-                              Manage
-                            </button>
+                            <span className="text-slate-300">—</span>
                           )}
                         </td>
                       </tr>
@@ -1056,62 +912,67 @@ export default function ExcelSheet() {
         </div>
       </main>
 
-      {/* Modals */}
-      {selectedSeat && (
-        <SeatModal
-          seat={selectedSeat}
-          onClose={() => setSelectedSeat(null)}
-          onChanged={() => load(true)}
-        />
-      )}
-      {showNonResModal && (
-        <SeatModal
-          nonReservedMode
-          onClose={() => setShowNonResModal(false)}
-          onChanged={() => load(true)}
-        />
-      )}
-      {detailId && (
-        <StudentDetailModal
-          studentId={detailId}
-          onClose={() => setDetailId(null)}
-          onChanged={() => load(true)}
-          onVacated={() => {
-            setDetailId(null);
-            load(true);
+      {/* Modals & Sidebars (ZERO StudentDetailModal!) */}
+      {showAdmission && (
+        <AdmissionModal
+          seats={data?.seats || []}
+          initialSeat={admissionSeat}
+          onClose={() => {
+            setShowAdmission(false);
+            setAdmissionSeat(null);
           }}
-          onReopenClick={
-            can('can_reopen_student')
-              ? (detail) => {
-                  setDetailId(null);
-                  setReopenDetail(detail);
-                }
-              : null
-          }
+          onSuccess={() => load(true)}
         />
       )}
+
+      {reopenStudent && (
+        <ReopenModal
+          student={reopenStudent}
+          seats={data?.seats || []}
+          onClose={() => setReopenStudent(null)}
+          onReopened={() => load(true)}
+        />
+      )}
+
       {shiftStudent && (
-        <SplitShiftModal
+        <ShiftTimingModal
           student={shiftStudent}
           onClose={() => setShiftStudent(null)}
           onSaved={() => load(true)}
         />
       )}
+
+      {feeStudent && (
+        <FeeLedgerModal
+          student={feeStudent}
+          onClose={() => setFeeStudent(null)}
+          onRenewed={() => load(true)}
+        />
+      )}
+
       {approveStudent && (
-        <ApprovePaymentModal
+        <ApproveModal
           student={approveStudent}
           onClose={() => setApproveStudent(null)}
           onApproved={() => load(true)}
         />
       )}
-      {reopenDetail && (
-        <ReopenStudentModal
-          detail={reopenDetail}
-          onClose={() => setReopenDetail(null)}
-          onReopened={() => {
-            setReopenDetail(null);
-            load(true);
-          }}
+
+      {showEnquiries && <EnquiriesDrawer onClose={() => setShowEnquiries(false)} />}
+
+      {showSettings && (
+        <SettingsSidebar
+          onClose={() => setShowSettings(false)}
+          onSeatsUpdated={() => load(true)}
+        />
+      )}
+
+      {showBulkConfirm && (
+        <BulkConfirmModal
+          busy={bulkBusy}
+          dueCount={dueCount}
+          onCancel={() => setShowBulkConfirm(false)}
+          onConfirm={executeBulk}
         />
       )}
     </div>

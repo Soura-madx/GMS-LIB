@@ -3,16 +3,24 @@ import { createPortal } from 'react-dom';
 import { X, Loader2, CheckCircle2 } from 'lucide-react';
 import { api } from '../api.js';
 import { useToast } from './Toast.jsx';
+import { fmtINR } from '../utils.js';
+import SplitPaymentInput, { EMPTY_SPLITS, evaluateSplits } from './SplitPaymentInput.jsx';
 
 export default function ApproveModal({ student, onClose, onApproved }) {
   const toast = useToast();
   const [months, setMonths] = useState(String(student.plan_months || 1));
   const [amount, setAmount] = useState(String(student.fee_amount || 0));
   const [mode, setMode] = useState('Cash');
+  const [paymentSplits, setPaymentSplits] = useState(EMPTY_SPLITS);
   const [busy, setBusy] = useState(false);
+  const totalAmt = Math.max(0, Number(amount) || 0);
+  const splitCheck = evaluateSplits(mode, paymentSplits, totalAmt);
 
   const submit = async (e) => {
     e.preventDefault();
+    if (mode === 'Split' && !splitCheck.valid) {
+      return toast.err(`Split payment must use at least 2 modes and total ${fmtINR(totalAmt)}.`);
+    }
     setBusy(true);
     try {
       await api(`/students/${student._id}/approve-payment`, {
@@ -20,7 +28,8 @@ export default function ApproveModal({ student, onClose, onApproved }) {
         body: {
           plan_months: Math.max(1, Number(months) || 1),
           amount: Math.max(0, Number(amount) || 0),
-          payment_mode: mode,
+          payment_mode: splitCheck.payment_mode,
+          ...(splitCheck.payment_splits ? { payment_splits: splitCheck.payment_splits } : {}),
         },
       });
       toast.ok(`${student.name} approved & activated!`);
@@ -92,8 +101,17 @@ export default function ApproveModal({ student, onClose, onApproved }) {
               <option value="Cash">Cash</option>
               <option value="UPI">UPI</option>
               <option value="Bank">Bank</option>
+              <option value="Split">Split (Multi)</option>
             </select>
           </div>
+
+          {mode === 'Split' && (
+            <SplitPaymentInput
+              totalAmount={totalAmt}
+              splits={paymentSplits}
+              onChange={setPaymentSplits}
+            />
+          )}
 
           <div className="flex gap-2 pt-1">
             <button
@@ -105,7 +123,7 @@ export default function ApproveModal({ student, onClose, onApproved }) {
             </button>
             <button
               type="submit"
-              disabled={busy}
+              disabled={busy || (mode === 'Split' && !splitCheck.valid)}
               className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 py-2 font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
             >
               {busy ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}

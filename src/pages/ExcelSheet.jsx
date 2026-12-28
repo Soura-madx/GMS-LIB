@@ -157,6 +157,7 @@ export default function ExcelSheet() {
 
   // Vacate confirm inline
   const [vacatingId, setVacatingId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
 
   const load = useCallback(
     async (silent = false) => {
@@ -375,6 +376,21 @@ export default function ExcelSheet() {
       toast.err(err.message);
     } finally {
       setVacatingId(null);
+    }
+  };
+
+  const handleDelete = async (st) => {
+    if (!isOwner) return;
+    if (!window.confirm(`Permanently DELETE ${st.name}?\n\nThis will erase the student and their payment records permanently.`)) return;
+    setDeletingId(st._id);
+    try {
+      await api(`/students/${st._id}`, { method: 'DELETE' });
+      toast.ok(`${st.name} permanently deleted`);
+      await load(true);
+    } catch (err) {
+      toast.err(err.message);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -857,12 +873,35 @@ export default function ExcelSheet() {
                             )
                           ) : row.isVacated ? (
                             can('can_reopen_student') ? (
+                              <div className="flex items-center justify-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setReopenStudent(st)}
+                                  className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-700"
+                                >
+                                  <RotateCcw size={10} /> Reopen
+                                </button>
+                                {isOwner && (
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === st._id}
+                                    onClick={() => handleDelete(st)}
+                                    className="rounded border border-rose-300 bg-rose-50 p-1 text-rose-600 hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                                    title="Delete Permanently"
+                                  >
+                                    <Trash2 size={11} />
+                                  </button>
+                                )}
+                              </div>
+                            ) : isOwner ? (
                               <button
                                 type="button"
-                                onClick={() => setReopenStudent(st)}
-                                className="inline-flex items-center gap-1 rounded bg-indigo-600 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-700"
+                                disabled={deletingId === st._id}
+                                onClick={() => handleDelete(st)}
+                                className="rounded border border-rose-300 bg-rose-50 p-1 text-rose-600 hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                                title="Delete Permanently"
                               >
-                                <RotateCcw size={10} /> Reopen
+                                <Trash2 size={11} />
                               </button>
                             ) : (
                               <span className="text-slate-300">—</span>
@@ -882,27 +921,42 @@ export default function ExcelSheet() {
                                   Pending
                                 </span>
                               )}
-                              {can('can_vacate_student') && (
+                              {isOwner && (
                                 <button
                                   type="button"
-                                  disabled={vacatingId === st._id}
-                                  onClick={() => handleVacate(st)}
-                                  className="rounded border border-rose-200 bg-rose-50 p-1 text-rose-600 hover:bg-rose-100"
-                                  title="Vacate"
+                                  disabled={deletingId === st._id}
+                                  onClick={() => handleDelete(st)}
+                                  className="rounded border border-rose-300 bg-rose-50 p-1 text-rose-600 hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                                  title="Delete Permanently"
                                 >
                                   <Trash2 size={11} />
                                 </button>
                               )}
                             </div>
-                          ) : can('can_vacate_student') ? (
-                            <button
-                              type="button"
-                              disabled={vacatingId === st._id}
-                              onClick={() => handleVacate(st)}
-                              className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
-                            >
-                              {vacatingId === st._id ? '...' : 'Vacate'}
-                            </button>
+                          ) : can('can_vacate_student') || isOwner ? (
+                            <div className="flex items-center justify-center gap-1">
+                              {can('can_vacate_student') && (
+                                <button
+                                  type="button"
+                                  disabled={vacatingId === st._id}
+                                  onClick={() => handleVacate(st)}
+                                  className="rounded border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                >
+                                  {vacatingId === st._id ? '...' : 'Vacate'}
+                                </button>
+                              )}
+                              {isOwner && (
+                                <button
+                                  type="button"
+                                  disabled={deletingId === st._id}
+                                  onClick={() => handleDelete(st)}
+                                  className="rounded border border-rose-300 bg-rose-50 p-1 text-rose-600 hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                                  title="Delete Permanently"
+                                >
+                                  <Trash2 size={11} />
+                                </button>
+                              )}
+                            </div>
                           ) : (
                             <span className="text-slate-300">—</span>
                           )}

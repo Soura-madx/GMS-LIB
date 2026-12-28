@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from './Toast.jsx';
 import ShiftBlocksEditor from './ShiftBlocksEditor.jsx';
+import SplitPaymentInput, { EMPTY_SPLITS, evaluateSplits } from './SplitPaymentInput.jsx';
 import {
   addDaysInput,
   addMonthsInput,
@@ -90,8 +91,9 @@ export default function AdmissionModal({
   const [includeRegFee, setIncludeRegFee] = useState(configuredRegFee > 0);
   const [feeAmount, setFeeAmount] = useState(String(getPlanFee(defaultDur, false)));
   const [paymentMode, setPaymentMode] = useState('Cash');
-  const [joinDate, setJoinDate] = useState(todayInput());
-  const [expiryDate, setExpiryDate] = useState(addMonthsInput(todayInput(), 1));
+  const [paymentSplits, setPaymentSplits] = useState(EMPTY_SPLITS);
+  const [joinDate, setJoinDate] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
   const [busy, setBusy] = useState(false);
 
   // Split Shift allowed ONLY for Physical Seat 5 to 10 (6 seats)
@@ -194,23 +196,25 @@ export default function AdmissionModal({
   const feeNum = Math.max(0, Number(feeAmount) || 0);
   const discountAmount = finalDemo ? 0 : Math.max(0, baseTotal - feeNum);
   const totalPayable = feeNum + regFeeApplied;
+  const payableNow = finalDemo ? feeNum : totalPayable;
+  const splitCheck = evaluateSplits(finalMode === 'paid' || finalDemo ? paymentMode : 'Cash', paymentSplits, payableNow);
 
   const toggleDemo = (checked) => {
     setIsDemo(checked);
     if (checked) {
       setAdmissionMode('paid');
       setIncludeRegFee(false);
-      setExpiryDate(addDaysInput(joinDate, demoDays));
+      setExpiryDate(joinDate ? addDaysInput(joinDate, demoDays) : '');
     } else {
       setIncludeRegFee(configuredRegFee > 0);
-      setExpiryDate(addMonthsInput(joinDate, safeMonths));
+      setExpiryDate(joinDate ? addMonthsInput(joinDate, safeMonths) : '');
     }
   };
 
   const selectMonths = (m) => {
     const val = m === '' ? '' : Math.max(1, Math.min(24, Number(m)));
     setPlanMonths(val);
-    if (!finalDemo && val) setExpiryDate(addMonthsInput(joinDate, val));
+    if (!finalDemo && val && joinDate) setExpiryDate(addMonthsInput(joinDate, val));
   };
 
   const submit = async (e) => {
@@ -223,6 +227,15 @@ export default function AdmissionModal({
     }
     if (seatType === 'reserved' && !useSplitShift && starts.length === 0) {
       return toast.err(`No free ${durationHours}h slot available right now.`);
+    }
+    if (!joinDate) {
+      return toast.err('Please select a Join Date.');
+    }
+    if (!expiryDate) {
+      return toast.err('Please select an Expiry Date.');
+    }
+    if ((finalMode === 'paid' || finalDemo) && paymentMode === 'Split' && !splitCheck.valid) {
+      return toast.err(`Split payment must use at least 2 modes and total ${fmtINR(payableNow)}.`);
     }
 
     setBusy(true);
@@ -254,7 +267,8 @@ export default function AdmissionModal({
           registration_fee: regFeeApplied,
           offer_label: selectedOffer?.offer?.label || '',
           discount_amount: discountAmount,
-          payment_mode: paymentMode,
+          payment_mode: splitCheck.payment_mode,
+          ...(splitCheck.payment_splits ? { payment_splits: splitCheck.payment_splits } : {}),
           join_date: joinDate,
           expiry_date: expiryDate,
         },
@@ -583,6 +597,7 @@ export default function AdmissionModal({
                   <option value="Cash">Cash</option>
                   <option value="UPI">UPI</option>
                   <option value="Bank">Bank</option>
+                  <option value="Split">Split (Multi)</option>
                 </select>
               </div>
             ) : (
@@ -600,10 +615,18 @@ export default function AdmissionModal({
             )}
           </div>
 
+          {(finalMode === 'paid' || finalDemo) && paymentMode === 'Split' && (
+            <SplitPaymentInput
+              totalAmount={payableNow}
+              splits={paymentSplits}
+              onChange={setPaymentSplits}
+            />
+          )}
+
           {/* Dates */}
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className={labelCls}>Join Date</label>
+              <label className={labelCls}>Join Date *</label>
               <input
                 type="date"
                 className={inputCls}
@@ -613,6 +636,8 @@ export default function AdmissionModal({
                   setJoinDate(val);
                   if (val) {
                     setExpiryDate(finalDemo ? addDaysInput(val, demoDays) : addMonthsInput(val, safeMonths));
+                  } else {
+                    setExpiryDate('');
                   }
                 }}
                 required
@@ -632,7 +657,7 @@ export default function AdmissionModal({
 
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || ((finalMode === 'paid' || finalDemo) && paymentMode === 'Split' && !splitCheck.valid)}
             className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-[#107C41] text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
           >
             {busy && <Loader2 size={15} className="animate-spin" />}

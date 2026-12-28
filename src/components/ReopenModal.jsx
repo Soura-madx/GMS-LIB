@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from './Toast.jsx';
 import ShiftBlocksEditor from './ShiftBlocksEditor.jsx';
+import SplitPaymentInput, { EMPTY_SPLITS, evaluateSplits } from './SplitPaymentInput.jsx';
 import {
   addMonthsInput,
   applyOffer,
@@ -64,8 +65,9 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
   const [offerIdx, setOfferIdx] = useState('');
   const [feeAmount, setFeeAmount] = useState(String(student.fee_amount || 900));
   const [paymentMode, setPaymentMode] = useState('Cash');
-  const [joinDate, setJoinDate] = useState(todayInput());
-  const [expiryDate, setExpiryDate] = useState(addMonthsInput(todayInput(), 1));
+  const [paymentSplits, setPaymentSplits] = useState(EMPTY_SPLITS);
+  const [joinDate, setJoinDate] = useState('');
+  const [expiryDate, setExpiryDate] = useState('');
   const [busy, setBusy] = useState(false);
 
   const physicalSeatNum = Number(physicalSeatNumber) || 0;
@@ -145,11 +147,13 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
   }, [baseTotal, selectedOffer?.idx, selectedOffer?.finalPrice]);
 
   const finalMode = isOwner ? admissionMode : 'pending';
+  const feeNumNow = Math.max(0, Number(feeAmount) || 0);
+  const splitCheck = evaluateSplits(finalMode === 'paid' ? paymentMode : 'Cash', paymentSplits, feeNumNow);
 
   const selectMonths = (m) => {
     const val = m === '' ? '' : Math.max(1, Math.min(24, Number(m)));
     setPlanMonths(val);
-    if (val) setExpiryDate(addMonthsInput(joinDate, val));
+    if (val && joinDate) setExpiryDate(addMonthsInput(joinDate, val));
   };
 
   const submit = async (e) => {
@@ -159,6 +163,15 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
     }
     if (seatType === 'reserved' && !physicalSeatNumber) {
       return toast.err('Please enter a Seat Number.');
+    }
+    if (!joinDate) {
+      return toast.err('Please select a Rejoin Date.');
+    }
+    if (!expiryDate) {
+      return toast.err('Please select an Expiry Date.');
+    }
+    if (finalMode === 'paid' && paymentMode === 'Split' && !splitCheck.valid) {
+      return toast.err(`Split payment must use at least 2 modes and total ${fmtINR(feeNumNow)}.`);
     }
     setBusy(true);
     try {
@@ -183,7 +196,8 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
           fee_amount: feeNum,
           offer_label: selectedOffer?.offer?.label || '',
           discount_amount: discountAmount,
-          payment_mode: paymentMode,
+          payment_mode: splitCheck.payment_mode,
+          ...(splitCheck.payment_splits ? { payment_splits: splitCheck.payment_splits } : {}),
           admission_mode: finalMode,
           pending_days: finalMode === 'pending' ? Math.max(0, Number(pendingDays) || 0) : 0,
           join_date: joinDate,
@@ -420,6 +434,7 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
                   <option value="Cash">Cash</option>
                   <option value="UPI">UPI</option>
                   <option value="Bank">Bank</option>
+                  <option value="Split">Split (Multi)</option>
                 </select>
               </div>
             ) : (
@@ -437,16 +452,26 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
             )}
           </div>
 
+          {finalMode === 'paid' && paymentMode === 'Split' && (
+            <SplitPaymentInput
+              totalAmount={feeNumNow}
+              splits={paymentSplits}
+              onChange={setPaymentSplits}
+            />
+          )}
+
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className={labelCls}>Rejoin Date</label>
+              <label className={labelCls}>Rejoin Date *</label>
               <input
                 type="date"
                 className={inputCls}
                 value={joinDate}
                 onChange={(e) => {
-                  setJoinDate(e.target.value);
-                  if (e.target.value) setExpiryDate(addMonthsInput(e.target.value, safeMonths));
+                  const val = e.target.value;
+                  setJoinDate(val);
+                  if (val) setExpiryDate(addMonthsInput(val, safeMonths));
+                  else setExpiryDate('');
                 }}
                 required
               />
@@ -465,7 +490,7 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
 
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || (finalMode === 'paid' && paymentMode === 'Split' && !splitCheck.valid)}
             className="flex h-10 w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
           >
             {busy ? <Loader2 size={15} className="animate-spin" /> : <RotateCcw size={15} />}

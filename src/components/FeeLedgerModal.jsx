@@ -15,6 +15,7 @@ import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from './Toast.jsx';
 import { applyOffer, calculateLateFine, fmtDate, fmtINR } from '../utils.js';
+import SplitPaymentInput, { EMPTY_SPLITS, evaluateSplits } from './SplitPaymentInput.jsx';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH_PRESETS = [1, 2, 3, 6, 12];
@@ -52,6 +53,7 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
   const [amount, setAmount] = useState(String(monthlyFee));
   const [lateFee, setLateFee] = useState(() => String(calculateLateFine(student, library)));
   const [mode, setMode] = useState('Cash');
+  const [paymentSplits, setPaymentSplits] = useState(EMPTY_SPLITS);
   const [busy, setBusy] = useState(false);
 
   // Edit Payment History state
@@ -158,8 +160,14 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
     setAmount(String(selectedOffer ? selectedOffer.finalPrice : baseTotal));
   }, [baseTotal, selectedOffer?.idx, selectedOffer?.finalPrice]);
 
+  const renewTotal = Math.max(0, Number(amount) || 0) + Math.max(0, Number(lateFee) || 0);
+  const splitCheck = evaluateSplits(mode, paymentSplits, renewTotal);
+
   const handleRenew = async (e) => {
     e.preventDefault();
+    if (mode === 'Split' && !splitCheck.valid) {
+      return toast.err(`Split payment must use at least 2 modes and total ${fmtINR(renewTotal)}.`);
+    }
     setBusy(true);
     try {
       const feeNum = Math.max(0, Number(amount) || 0);
@@ -171,13 +179,15 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
           months: safeMonths,
           amount: feeNum,
           late_fee: lateNum,
-          payment_mode: mode,
+          payment_mode: splitCheck.payment_mode,
+          ...(splitCheck.payment_splits ? { payment_splits: splitCheck.payment_splits } : {}),
           offer_label: selectedOffer?.offer?.label || '',
           discount_amount: discountAmount,
         },
       });
       toast.ok(res.receipt_sent ? 'Renewed & WhatsApp receipt sent!' : 'Fee renewed successfully!');
       setShowRenew(false);
+      setPaymentSplits(EMPTY_SPLITS);
       await loadHistory();
       onRenewed();
     } catch (err) {
@@ -313,7 +323,7 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
                           <p className="flex items-center justify-center gap-0.5 text-xs font-bold text-emerald-700 tabular-nums">
                             <CheckCircle2 size={11} /> {fmtINR(m.total)}
                           </p>
-                          <p className="text-[10px] text-slate-500">{latest?.payment_mode}</p>
+                          <p className="text-[10px] text-slate-500">{[...new Set(m.payments.map((x) => x.payment_mode).filter(Boolean))].join('+')}</p>
                           <p className="text-[9px] text-slate-400 tabular-nums">
                             {fmtDate(m.cycleDate || latest?.paid_at)}
                           </p>
@@ -448,13 +458,22 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
                         <option value="Cash">Cash</option>
                         <option value="UPI">UPI</option>
                         <option value="Bank">Bank</option>
+                        <option value="Split">Split</option>
                       </select>
                     </div>
                   </div>
 
+                  {mode === 'Split' && (
+                    <SplitPaymentInput
+                      totalAmount={renewTotal}
+                      splits={paymentSplits}
+                      onChange={setPaymentSplits}
+                    />
+                  )}
+
                   <button
                     type="submit"
-                    disabled={busy}
+                    disabled={busy || (mode === 'Split' && !splitCheck.valid)}
                     className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#107C41] font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
                   >
                     {busy ? <Loader2 size={14} className="animate-spin" /> : <IndianRupee size={14} />}

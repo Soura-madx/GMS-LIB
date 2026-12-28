@@ -139,7 +139,8 @@ export default function AdmissionModal({
   }, [seatType, availableSeats, seats, physicalSeatNum, initialSeat, effectiveDuration]);
 
   const starts = useMemo(() => {
-    if (seatType !== 'reserved' || !resolvedSeatObj) return [0];
+    if (seatType === 'non_reserved') return Array.from({ length: 24 }, (_, i) => i);
+    if (!resolvedSeatObj) return [0];
     return freeStarts(resolvedSeatObj.hours || Array(24).fill(null), Number(durationHours));
   }, [seatType, resolvedSeatObj, durationHours]);
 
@@ -257,9 +258,9 @@ export default function AdmissionModal({
           pending_days: finalMode === 'pending' ? Math.max(0, Number(pendingDays) || 0) : 0,
           start_hour: useSplitShift
             ? Number(shiftBlocks[0]?.start_hour || 0)
-            : seatType === 'reserved'
-            ? Number(startHour)
-            : 0,
+            : Number(durationHours) >= 24
+            ? 0
+            : Number(startHour),
           duration_hours: effectiveDuration,
           shift_blocks: useSplitShift ? shiftBlocks : null,
           plan_months: finalDemo ? 1 : safeMonths,
@@ -483,7 +484,7 @@ export default function AdmissionModal({
                     ))}
                   </select>
                 </div>
-                {seatType === 'reserved' && Number(durationHours) < 24 && (
+                {Number(durationHours) < 24 && (
                   <div>
                     <label className={labelCls}>Start Time</label>
                     {starts.length === 0 ? (

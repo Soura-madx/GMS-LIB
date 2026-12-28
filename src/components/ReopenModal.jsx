@@ -102,7 +102,8 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
   }, [seatType, availableSeats, seats, physicalSeatNum, effectiveDuration]);
 
   const starts = useMemo(() => {
-    if (seatType !== 'reserved' || !resolvedSeatObj) return [0];
+    if (seatType === 'non_reserved') return Array.from({ length: 24 }, (_, i) => i);
+    if (!resolvedSeatObj) return [0];
     return freeStarts(resolvedSeatObj.hours || Array(24).fill(null), Number(durationHours));
   }, [seatType, resolvedSeatObj, durationHours]);
 
@@ -187,9 +188,9 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
             seatType === 'reserved' && physicalSeatNumber ? Number(physicalSeatNumber) : undefined,
           start_hour: useSplitShift
             ? Number(shiftBlocks[0]?.start_hour || 0)
-            : seatType === 'reserved'
-            ? Number(startHour)
-            : 0,
+            : Number(durationHours) >= 24
+            ? 0
+            : Number(startHour),
           duration_hours: effectiveDuration,
           shift_blocks: useSplitShift ? shiftBlocks : null,
           plan_months: safeMonths,
@@ -351,7 +352,7 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
                     ))}
                   </select>
                 </div>
-                {seatType === 'reserved' && Number(durationHours) < 24 && (
+                {Number(durationHours) < 24 && (
                   <div>
                     <label className={labelCls}>Start Time</label>
                     <select

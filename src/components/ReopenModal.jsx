@@ -19,8 +19,6 @@ import {
 import { getShiftBlocks } from '../utils/studentFormat.js';
 
 const MONTH_PRESETS = [1, 2, 3, 6, 12];
-const SPLIT_SHIFT_MIN_SEAT = 5;
-const SPLIT_SHIFT_MAX_SEAT = 10;
 
 export default function ReopenModal({ student, seats = [], onClose, onReopened }) {
   const { user, library, activeBranchId } = useAuth();
@@ -71,16 +69,7 @@ export default function ReopenModal({ student, seats = [], onClose, onReopened }
   const [busy, setBusy] = useState(false);
 
   const physicalSeatNum = Number(physicalSeatNumber) || 0;
-  const canSplitShift =
-    seatType === 'reserved' &&
-    physicalSeatNum >= SPLIT_SHIFT_MIN_SEAT &&
-    physicalSeatNum <= SPLIT_SHIFT_MAX_SEAT;
-
-  useEffect(() => {
-    if (!canSplitShift && useSplitShift) {
-      setUseSplitShift(false);
-    }
-  }, [canSplitShift, useSplitShift]);
+  const canSplitShift = true;
 
   const effectiveDuration = useSplitShift
     ? shiftBlocks.reduce((s, b) => s + (Number(b.duration_hours) || 0), 0)

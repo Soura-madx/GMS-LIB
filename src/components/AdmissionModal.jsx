@@ -19,8 +19,6 @@ import {
 import { buildNotesWithMeta } from '../utils/studentFormat.js';
 
 const MONTH_PRESETS = [1, 2, 3, 6, 12];
-const SPLIT_SHIFT_MIN_SEAT = 5;
-const SPLIT_SHIFT_MAX_SEAT = 10;
 
 export default function AdmissionModal({
   seats = [],
@@ -96,18 +94,8 @@ export default function AdmissionModal({
   const [expiryDate, setExpiryDate] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Split Shift allowed ONLY for Physical Seat 5 to 10 (6 seats)
   const physicalSeatNum = Number(physicalSeatNumber) || 0;
-  const canSplitShift =
-    seatType === 'reserved' &&
-    physicalSeatNum >= SPLIT_SHIFT_MIN_SEAT &&
-    physicalSeatNum <= SPLIT_SHIFT_MAX_SEAT;
-
-  useEffect(() => {
-    if (!canSplitShift && useSplitShift) {
-      setUseSplitShift(false);
-    }
-  }, [canSplitShift, useSplitShift]);
+  const canSplitShift = true;
 
   const effectiveDuration = useSplitShift
     ? shiftBlocks.reduce((s, b) => s + (Number(b.duration_hours) || 0), 0)

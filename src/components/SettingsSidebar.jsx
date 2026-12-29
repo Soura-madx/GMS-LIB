@@ -44,6 +44,37 @@ const WA_META = {
   disconnected: { label: 'Not Connected', cls: 'bg-slate-100 text-slate-600 border-slate-200', dot: 'bg-slate-400' },
 };
 
+
+function compressQrFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read file'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid image file'));
+      img.onload = () => {
+        const maxDim = 650;
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          const scale = Math.min(maxDim / width, maxDim / height);
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', 0.8));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export default function SettingsSidebar({ onClose, onSeatsUpdated }) {
   const { user, library, setLibrary, branches, setBranches, activeBranchId } = useAuth();
   const toast = useToast();
@@ -73,6 +104,7 @@ export default function SettingsSidebar({ onClose, onSeatsUpdated }) {
   const [form, setForm] = useState({
     name: library?.name || '',
     upi_id: library?.upi_id || '',
+    payment_qr: library?.payment_qr || '',
     registration_fee: library?.registration_fee ?? 0,
     demo_enabled: library?.demo_enabled ?? true,
     demo_days: library?.demo_days ?? 2,
@@ -391,6 +423,40 @@ export default function SettingsSidebar({ onClose, onSeatsUpdated }) {
                     value={form.upi_id}
                     onChange={(e) => setForm({ ...form, upi_id: e.target.value })}
                   />
+                </div>
+                <div className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <label className={labelCls}>Payment QR Code (auto-sent with WhatsApp reminders)</label>
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const dataUrl = await compressQrFile(file);
+                        setForm((p) => ({ ...p, payment_qr: dataUrl }));
+                      } catch (err) {
+                        toast.err(err.message || 'Could not process QR image');
+                      }
+                    }}
+                    className="block w-full text-[11px] text-slate-600 file:mr-2.5 file:rounded-md file:border-0 file:bg-slate-900 file:px-3 file:py-1.5 file:text-[11px] file:font-semibold file:text-white hover:file:bg-slate-800"
+                  />
+                  {form.payment_qr && (
+                    <div className="flex items-start gap-3 pt-1">
+                      <img
+                        src={form.payment_qr}
+                        alt="Payment QR Preview"
+                        className="h-32 w-32 rounded-lg border border-slate-200 bg-white object-contain p-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setForm((p) => ({ ...p, payment_qr: '' }))}
+                        className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-100"
+                      >
+                        Remove QR
+                      </button>
+                    </div>
+                  )}
                 </div>
                 <button
                   type="submit"

@@ -14,7 +14,7 @@ import {
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from './Toast.jsx';
-import { addMonthsInput, applyOffer, calculateLateFine, fmtDate, fmtINR, todayInput } from '../utils.js';
+import { addMonthsInput, applyOffer, calculateLateFine, fmtDate, fmtINR } from '../utils.js';
 import SplitPaymentInput, { EMPTY_SPLITS, evaluateSplits } from './SplitPaymentInput.jsx';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -46,21 +46,11 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const getDefaultRenewStart = () => {
-    const now = new Date();
-    if (student?.expiry_date && new Date(student.expiry_date) > now) {
-      return toDateInput(student.expiry_date);
-    }
-    return todayInput();
-  };
-
   // Renew state
   const [showRenew, setShowRenew] = useState(false);
   const [months, setMonths] = useState(1);
-  const [renewStartDate, setRenewStartDate] = useState(getDefaultRenewStart);
-  const [renewExpiryDate, setRenewExpiryDate] = useState(() =>
-    addMonthsInput(getDefaultRenewStart(), 1)
-  );
+  const [renewStartDate, setRenewStartDate] = useState('');
+  const [renewExpiryDate, setRenewExpiryDate] = useState('');
   const [offerIdx, setOfferIdx] = useState('');
   const [amount, setAmount] = useState(String(monthlyFee));
   const [lateFee, setLateFee] = useState(() => String(calculateLateFine(student, library)));
@@ -207,6 +197,8 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
       });
       toast.ok(res.receipt_sent ? 'Renewed & WhatsApp receipt sent!' : 'Fee renewed successfully!');
       setShowRenew(false);
+      setRenewStartDate('');
+      setRenewExpiryDate('');
       setPaymentSplits(EMPTY_SPLITS);
       await loadHistory();
       onRenewed();

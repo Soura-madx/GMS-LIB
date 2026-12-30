@@ -14,7 +14,7 @@ import {
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useToast } from './Toast.jsx';
-import { applyOffer, calculateLateFine, fmtDate, fmtINR } from '../utils.js';
+import { addMonthsInput, applyOffer, calculateLateFine, fmtDate, fmtINR, todayInput } from '../utils.js';
 import SplitPaymentInput, { EMPTY_SPLITS, evaluateSplits } from './SplitPaymentInput.jsx';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -46,9 +46,21 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
 
+  const getDefaultRenewStart = () => {
+    const now = new Date();
+    if (student?.expiry_date && new Date(student.expiry_date) > now) {
+      return toDateInput(student.expiry_date);
+    }
+    return todayInput();
+  };
+
   // Renew state
   const [showRenew, setShowRenew] = useState(false);
   const [months, setMonths] = useState(1);
+  const [renewStartDate, setRenewStartDate] = useState(getDefaultRenewStart);
+  const [renewExpiryDate, setRenewExpiryDate] = useState(() =>
+    addMonthsInput(getDefaultRenewStart(), 1)
+  );
   const [offerIdx, setOfferIdx] = useState('');
   const [amount, setAmount] = useState(String(monthlyFee));
   const [lateFee, setLateFee] = useState(() => String(calculateLateFine(student, library)));
@@ -165,6 +177,12 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
 
   const handleRenew = async (e) => {
     e.preventDefault();
+    if (!renewStartDate) {
+      return toast.err('Please select a Renew Date.');
+    }
+    if (!renewExpiryDate) {
+      return toast.err('Please select an Expiry Date.');
+    }
     if (mode === 'Split' && !splitCheck.valid) {
       return toast.err(`Split payment must use at least 2 modes and total ${fmtINR(renewTotal)}.`);
     }
@@ -183,6 +201,8 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
           ...(splitCheck.payment_splits ? { payment_splits: splitCheck.payment_splits } : {}),
           offer_label: selectedOffer?.offer?.label || '',
           discount_amount: discountAmount,
+          join_date: renewStartDate,
+          expiry_date: renewExpiryDate,
         },
       });
       toast.ok(res.receipt_sent ? 'Renewed & WhatsApp receipt sent!' : 'Fee renewed successfully!');
@@ -399,7 +419,10 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
                       <button
                         key={m}
                         type="button"
-                        onClick={() => setMonths(m)}
+                        onClick={() => {
+                          setMonths(m);
+                          if (renewStartDate) setRenewExpiryDate(addMonthsInput(renewStartDate, m));
+                        }}
                         className={`rounded border px-2.5 py-1 font-medium ${
                           safeMonths === m
                             ? 'border-slate-900 bg-slate-900 text-white'
@@ -470,6 +493,34 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
                       onChange={setPaymentSplits}
                     />
                   )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500">Renew Start Date *</label>
+                      <input
+                        type="date"
+                        required
+                        value={renewStartDate}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setRenewStartDate(val);
+                          if (val) setRenewExpiryDate(addMonthsInput(val, safeMonths));
+                          else setRenewExpiryDate('');
+                        }}
+                        className="h-9 w-full rounded border border-slate-300 bg-white px-2"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] text-slate-500">New Expiry Date *</label>
+                      <input
+                        type="date"
+                        required
+                        value={renewExpiryDate}
+                        onChange={(e) => setRenewExpiryDate(e.target.value)}
+                        className="h-9 w-full rounded border border-slate-300 bg-white px-2"
+                      />
+                    </div>
+                  </div>
 
                   <button
                     type="submit"

@@ -19,6 +19,7 @@ import {
   ClipboardList,
   Pin,
   Trash2,
+  ArrowUpDown,
 } from 'lucide-react';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -108,6 +109,7 @@ export default function ExcelSheet() {
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all'); // all | active | expiring | expired | demo | pending | reserved | non_reserved | free | vacated
+  const [sortBy, setSortBy] = useState('default');
 
   // WhatsApp-style Pin on Reserved Seats (persisted per branch)
   const pinStorageKey = `rf_pinned_seats_${activeBranchId || 'default'}`;
@@ -337,13 +339,81 @@ export default function ExcelSheet() {
       );
     });
 
-    // Sort pinned reserved seats to top (WhatsApp Pin behavior)
+    const getTimeMs = (val) => {
+      if (!val) return null;
+      const t = new Date(val).getTime();
+      return Number.isNaN(t) ? null : t;
+    };
+
+    const getMonthlyFeeNum = (st) => {
+      if (!st) return null;
+      const fee = Number(st.fee_amount || 0);
+      const m = Math.max(1, Number(st.plan_months) || 1);
+      return m > 1 ? Math.round(fee / m) : fee;
+    };
+
+    const getSeatNum = (r) => {
+      const n = Number(r.seatNumber);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    // Sort pinned reserved seats to top (WhatsApp Pin behavior), then apply selected sort
     return [...list].sort((a, b) => {
       const aPin = pinnedIds.includes(a.rowKey) ? 0 : 1;
       const bPin = pinnedIds.includes(b.rowKey) ? 0 : 1;
-      return aPin - bPin;
+      if (aPin !== bPin) return aPin - bPin;
+
+      if (sortBy === 'default') return 0;
+
+      // Keep vacant rows at the bottom for student-field sorts
+      if (sortBy !== 'seat_asc' && sortBy !== 'seat_desc') {
+        if (!a.student && !b.student) return 0;
+        if (!a.student) return 1;
+        if (!b.student) return -1;
+      }
+
+      if (sortBy === 'join_desc' || sortBy === 'join_asc') {
+        const ta = getTimeMs(a.student?.join_date);
+        const tb = getTimeMs(b.student?.join_date);
+        if (ta === null && tb === null) return 0;
+        if (ta === null) return 1;
+        if (tb === null) return -1;
+        return sortBy === 'join_desc' ? tb - ta : ta - tb;
+      }
+
+      if (sortBy === 'expiry_asc' || sortBy === 'expiry_desc') {
+        const ta = getTimeMs(a.student?.expiry_date);
+        const tb = getTimeMs(b.student?.expiry_date);
+        if (ta === null && tb === null) return 0;
+        if (ta === null) return 1;
+        if (tb === null) return -1;
+        return sortBy === 'expiry_asc' ? ta - tb : tb - ta;
+      }
+
+      if (sortBy === 'name_asc' || sortBy === 'name_desc') {
+        const na = String(a.student?.name || '').toLowerCase();
+        const nb = String(b.student?.name || '').toLowerCase();
+        return sortBy === 'name_asc' ? na.localeCompare(nb) : nb.localeCompare(na);
+      }
+
+      if (sortBy === 'fee_desc' || sortBy === 'fee_asc') {
+        const fa = getMonthlyFeeNum(a.student) ?? 0;
+        const fb = getMonthlyFeeNum(b.student) ?? 0;
+        return sortBy === 'fee_desc' ? fb - fa : fa - fb;
+      }
+
+      if (sortBy === 'seat_asc' || sortBy === 'seat_desc') {
+        const sa = getSeatNum(a);
+        const sb = getSeatNum(b);
+        if (sa === null && sb === null) return 0;
+        if (sa === null) return 1;
+        if (sb === null) return -1;
+        return sortBy === 'seat_asc' ? sa - sb : sb - sa;
+      }
+
+      return 0;
     });
-  }, [activeRows, pendingRows, vacatedRows, filter, search, pinnedIds]);
+  }, [activeRows, pendingRows, vacatedRows, filter, search, pinnedIds, sortBy]);
 
   const savePhone = async (studentId) => {
     const clean = phoneDraft.replace(/\D/g, '');
@@ -616,24 +686,51 @@ export default function ExcelSheet() {
             })}
           </div>
 
-          <div className="relative w-full sm:w-72">
-            <Search size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search seat, name, phone, course..."
-              className="h-7 w-full rounded border border-slate-300 bg-slate-50 pl-8 pr-7 text-xs outline-none focus:border-[#107C41] focus:bg-white"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch('')}
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+          <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
+            <div className="relative flex items-center">
+              <ArrowUpDown
+                size={12}
+                className="pointer-events-none absolute left-2 text-slate-500"
+              />
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                aria-label="Sort rows"
+                className="h-7 rounded border border-slate-300 bg-slate-50 pl-6 pr-2 text-xs font-medium text-slate-700 outline-none focus:border-[#107C41] focus:bg-white"
               >
-                <X size={12} />
-              </button>
-            )}
+                <option value="default">Sort: Default</option>
+                <option value="join_desc">Join Date (Newest First)</option>
+                <option value="join_asc">Join Date (Oldest First)</option>
+                <option value="expiry_asc">Expiry (Overdue / Soonest)</option>
+                <option value="expiry_desc">Expiry (Latest First)</option>
+                <option value="name_asc">Name (A → Z)</option>
+                <option value="name_desc">Name (Z → A)</option>
+                <option value="fee_desc">Fee (High → Low)</option>
+                <option value="fee_asc">Fee (Low → High)</option>
+                <option value="seat_asc">Seat # (Low → High)</option>
+                <option value="seat_desc">Seat # (High → Low)</option>
+              </select>
+            </div>
+
+            <div className="relative flex-1 sm:w-64 sm:flex-none">
+              <Search size={13} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search seat, name, phone, course..."
+                className="h-7 w-full rounded border border-slate-300 bg-slate-50 pl-8 pr-7 text-xs outline-none focus:border-[#107C41] focus:bg-white"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </header>

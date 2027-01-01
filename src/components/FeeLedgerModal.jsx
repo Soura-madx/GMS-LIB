@@ -37,7 +37,8 @@ function toDateInput(val) {
 }
 
 export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShift }) {
-  const { library, can } = useAuth();
+  const { user, library, can } = useAuth();
+  const isOwner = user?.role === 'owner';
   const toast = useToast();
 
   const monthlyFee = getMonthlyFee(student);
@@ -163,7 +164,7 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
   }, [baseTotal, selectedOffer?.idx, selectedOffer?.finalPrice]);
 
   const renewTotal = Math.max(0, Number(amount) || 0) + Math.max(0, Number(lateFee) || 0);
-  const splitCheck = evaluateSplits(mode, paymentSplits, renewTotal);
+  const splitCheck = evaluateSplits(isOwner ? mode : 'Cash', paymentSplits, renewTotal);
 
   const handleRenew = async (e) => {
     e.preventDefault();
@@ -173,7 +174,7 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
     if (!renewExpiryDate) {
       return toast.err('Please select an Expiry Date.');
     }
-    if (mode === 'Split' && !splitCheck.valid) {
+    if (isOwner && mode === 'Split' && !splitCheck.valid) {
       return toast.err(`Split payment must use at least 2 modes and total ${fmtINR(renewTotal)}.`);
     }
     setBusy(true);
@@ -195,7 +196,13 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
           expiry_date: renewExpiryDate,
         },
       });
-      toast.ok(res.receipt_sent ? 'Renewed & WhatsApp receipt sent!' : 'Fee renewed successfully!');
+      toast.ok(
+        !isOwner
+          ? 'Renew submitted as Pending for Owner approval!'
+          : res.receipt_sent
+          ? 'Renewed & WhatsApp receipt sent!'
+          : 'Fee renewed successfully!'
+      );
       setShowRenew(false);
       setRenewStartDate('');
       setRenewExpiryDate('');
@@ -384,8 +391,16 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
                 </div>
               ) : (
                 <form onSubmit={handleRenew} className="space-y-3">
+                  {!isOwner && (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800">
+                      Staff Renew: Entry will move to <strong>Pending</strong> until Owner approves.
+                    </div>
+                  )}
+
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-900">Collect Renewal Fee</span>
+                    <span className="font-semibold text-slate-900">
+                      {isOwner ? 'Collect Renewal Fee' : 'Submit Pending Renewal'}
+                    </span>
                     <div className="flex items-center gap-2">
                       {canChangeShift && (
                         <button
@@ -473,12 +488,12 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
                         <option value="Cash">Cash</option>
                         <option value="UPI">UPI</option>
                         <option value="Bank">Bank</option>
-                        <option value="Split">Split</option>
+                        {isOwner && <option value="Split">Split</option>}
                       </select>
                     </div>
                   </div>
 
-                  {mode === 'Split' && (
+                  {isOwner && mode === 'Split' && (
                     <SplitPaymentInput
                       totalAmount={renewTotal}
                       splits={paymentSplits}
@@ -516,11 +531,15 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
 
                   <button
                     type="submit"
-                    disabled={busy || (mode === 'Split' && !splitCheck.valid)}
-                    className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#107C41] font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                    disabled={busy || (isOwner && mode === 'Split' && !splitCheck.valid)}
+                    className={`flex h-9 w-full items-center justify-center gap-1.5 rounded-lg font-semibold text-white disabled:opacity-60 ${
+                      isOwner ? 'bg-[#107C41] hover:bg-emerald-800' : 'bg-amber-600 hover:bg-amber-700'
+                    }`}
                   >
                     {busy ? <Loader2 size={14} className="animate-spin" /> : <IndianRupee size={14} />}
-                    Confirm Renew · {fmtINR((Number(amount) || 0) + (Number(lateFee) || 0))}
+                    {isOwner
+                      ? `Confirm Renew · ${fmtINR((Number(amount) || 0) + (Number(lateFee) || 0))}`
+                      : `Submit Pending Renew · ${fmtINR((Number(amount) || 0) + (Number(lateFee) || 0))}`}
                   </button>
                 </form>
               )}
@@ -621,7 +640,7 @@ export default function FeeLedgerModal({ student, onClose, onRenewed, onOpenShif
                               Start: {fmtDate(p.join_date || p.paid_at)} · Paid: {fmtDate(p.paid_at)}
                             </p>
                           </div>
-                          {can('can_renew_fee') && (
+                          {isOwner && can('can_renew_fee') && (
                             <button
                               type="button"
                               onClick={() => startEditPayment(p)}

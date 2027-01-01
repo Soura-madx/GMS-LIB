@@ -148,6 +148,12 @@ export default function SettingsSidebar({ onClose, onSeatsUpdated }) {
   const [staffList, setStaffList] = useState([]);
   const [staffLoading, setStaffLoading] = useState(false);
   const [staffBusy, setStaffBusy] = useState(false);
+  const [editingStaffId, setEditingStaffId] = useState(null);
+  const [editStaffDraft, setEditStaffDraft] = useState({
+    is_full_access: false,
+    permissions: {},
+  });
+  const [savingStaffPerm, setSavingStaffPerm] = useState(false);
   const [staffForm, setStaffForm] = useState({
     name: '',
     phone: '',
@@ -338,6 +344,38 @@ export default function SettingsSidebar({ onClose, onSeatsUpdated }) {
       toast.err(err.message);
     } finally {
       setStaffBusy(false);
+    }
+  };
+
+  const startEditStaff = (m) => {
+    setEditingStaffId(m._id);
+    const currentPerms = {};
+    for (const [k] of PERM_LABELS) {
+      currentPerms[k] = Boolean(m.permissions?.[k]);
+    }
+    setEditStaffDraft({
+      is_full_access: Boolean(m.is_full_access),
+      permissions: currentPerms,
+    });
+  };
+
+  const saveEditStaff = async (staffId) => {
+    setSavingStaffPerm(true);
+    try {
+      await api(`/staff/${staffId}`, {
+        method: 'PUT',
+        body: {
+          is_full_access: editStaffDraft.is_full_access,
+          permissions: editStaffDraft.permissions,
+        },
+      });
+      toast.ok('Staff permissions updated!');
+      setEditingStaffId(null);
+      loadStaff();
+    } catch (err) {
+      toast.err(err.message || 'Could not update staff permissions');
+    } finally {
+      setSavingStaffPerm(false);
     }
   };
 
@@ -1074,32 +1112,113 @@ export default function SettingsSidebar({ onClose, onSeatsUpdated }) {
                   {staffLoading ? (
                     <Loader2 size={16} className="animate-spin text-slate-500" />
                   ) : (
-                    staffList.map((m) => (
-                      <div key={m._id} className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3">
-                        <div>
-                          <p className="font-semibold text-slate-900">{m.name}</p>
-                          <p className="text-[11px] text-slate-500">
-                            {m.phone} · {m.is_full_access ? 'Full Access' : 'Limited'}
-                          </p>
+                    staffList.map((m) => {
+                      const isEditing = editingStaffId === m._id;
+                      const activePermLabels = PERM_LABELS.filter(([k]) => m.permissions?.[k]).map(([, lbl]) => lbl);
+                      return (
+                        <div key={m._id} className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <p className="font-semibold text-slate-900">{m.name}</p>
+                              <p className="text-[11px] text-slate-500">
+                                {m.phone} ·{' '}
+                                <span className={m.is_full_access ? 'font-semibold text-indigo-700' : ''}>
+                                  {m.is_full_access
+                                    ? 'Full Access'
+                                    : `${activePermLabels.length} permission${activePermLabels.length === 1 ? '' : 's'}`}
+                                </span>
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => (isEditing ? setEditingStaffId(null) : startEditStaff(m))}
+                                className="rounded border border-slate-300 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:border-[#107C41] hover:text-[#107C41]"
+                              >
+                                {isEditing ? 'Close' : 'Edit Access'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeStaff(m)}
+                                className="rounded bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {!isEditing && !m.is_full_access && activePermLabels.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {activePermLabels.map((lbl) => (
+                                <span
+                                  key={lbl}
+                                  className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
+                                >
+                                  {lbl}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {isEditing && (
+                            <div className="space-y-2.5 border-t border-slate-100 pt-2.5">
+                              <label className="flex cursor-pointer items-center gap-2 rounded bg-indigo-50 p-2 font-semibold text-indigo-800">
+                                <input
+                                  type="checkbox"
+                                  checked={editStaffDraft.is_full_access}
+                                  onChange={(e) =>
+                                    setEditStaffDraft((p) => ({ ...p, is_full_access: e.target.checked }))
+                                  }
+                                />
+                                <Shield size={13} /> Full Manager Access
+                              </label>
+
+                              {!editStaffDraft.is_full_access && (
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  {PERM_LABELS.map(([k, lbl]) => (
+                                    <label
+                                      key={k}
+                                      className="flex cursor-pointer items-center gap-1.5 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px]"
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={Boolean(editStaffDraft.permissions?.[k])}
+                                        onChange={(e) =>
+                                          setEditStaffDraft((p) => ({
+                                            ...p,
+                                            permissions: { ...p.permissions, [k]: e.target.checked },
+                                          }))
+                                        }
+                                      />
+                                      {lbl}
+                                    </label>
+                                  ))}
+                                </div>
+                              )}
+
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingStaffId(null)}
+                                  className="rounded border border-slate-300 px-3 py-1 text-[11px] font-medium text-slate-600"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={savingStaffPerm}
+                                  onClick={() => saveEditStaff(m._id)}
+                                  className="flex items-center gap-1 rounded bg-[#107C41] px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                                >
+                                  {savingStaffPerm ? <Loader2 size={11} className="animate-spin" /> : <Save size={11} />}
+                                  Save Access
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => toggleStaffFull(m)}
-                            className="rounded border border-slate-300 px-2 py-1 text-[11px] font-medium"
-                          >
-                            {m.is_full_access ? 'Limit' : 'Full Access'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeStaff(m)}
-                            className="rounded bg-rose-50 p-1.5 text-rose-600"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </div>
               </div>
